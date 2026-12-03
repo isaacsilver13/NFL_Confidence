@@ -50,6 +50,6 @@ For a focused change, run the narrowest relevant backend test, frontend test, ty
 ## Safety boundaries
 
 - Never expose or commit `.env` values, OAuth credentials, JWT secrets, database URLs, API keys, or callback codes.
-- Do not push, merge, deploy, mutate production secrets, or alter production data unless explicitly requested.
+- Do not push, merge, deploy, mutate production secrets, or alter production data unless explicitly requested. Exception: Claude Code's autonomous release tier (`~/.claude/CLAUDE.md`) covers PRs that change only docs, tests or `frontend/` UI code that doesn't touch auth or the data it displays. This repo is public, so run the strict secret grep on the diff first.
 - Inspect the current diff before editing files with existing changes — preserve unrelated tracked, untracked, and user-authored work.
 - Do not claim a migration, release, authentication flow, or browser smoke test succeeded without current evidence.
