@@ -1,5 +1,6 @@
 """Tests for normalized ESPN NFL schedule imports."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -190,3 +191,21 @@ def test_import_games_persists_team_records(db_session: Session) -> None:
     assert imported is not None
     assert imported.away_record == "1-2"
     assert imported.home_record == "2-1"
+
+
+def test_import_keeps_stored_team_spelling_when_source_uses_an_alias(db_session: Session) -> None:
+    import_games(db_session, [replace(_espn_game(), home_team="LAR", spread_team="LAR")])
+    alias = replace(
+        _espn_game(),
+        home_team="LA",
+        spread_team="LA",
+        game_status="final",
+        home_score=20,
+        away_score=10,
+        winning_team="LA",
+    )
+    import_games(db_session, [alias])
+
+    game = db_session.scalar(select(NflGame).where(NflGame.espn_game_id == "espn-import-test-1"))
+    assert game is not None
+    assert (game.home_team, game.spread_team, game.winning_team) == ("LAR", "LAR", "LAR")

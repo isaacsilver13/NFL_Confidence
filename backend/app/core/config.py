@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     nfl_api_key: str = ""
     nfl_api_base_url: str = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
     nfl_api_timeout_seconds: float = 10.0
+    # "nflverse" (free, no ESPN block) or "espn"; ESPN blocks Fly.io IPs.
+    nfl_data_source: str = "nflverse"
 
     app_url: str = "http://127.0.0.1:5173"
     cors_origins: str = "http://127.0.0.1:5173"
