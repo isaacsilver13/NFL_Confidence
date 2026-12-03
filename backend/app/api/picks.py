@@ -1,5 +1,8 @@
 """Authenticated confidence-pick routes."""
 
+import logging
+import uuid
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
@@ -25,6 +28,19 @@ from app.services import picks_service, scoring_service, weeks_service
 from app.services.picks_service import PickSubmission
 
 router = APIRouter(prefix="/picks", tags=["picks"])
+logger = logging.getLogger(__name__)
+
+
+def _score_now(db: Session, league: League, week_id: uuid.UUID) -> None:
+    """Create the leaderboard rows now so a new entry shows up before the next sync.
+
+    The picks are already saved; a scoring failure must not fail the request.
+    """
+    try:
+        scoring_service.score_week(db, league=league, week_id=week_id)
+    except Exception:
+        db.rollback()
+        logger.exception("Immediate scoring failed league=%s week=%s", league.id, week_id)
 
 
 def _pick_read(pick: Pick) -> dict:
@@ -87,7 +103,9 @@ def save_picks(
         mnf_guess_points=body.mnf_guess_points,
         mnf_guess_yards=body.mnf_guess_yards,
     )
-    return success([_pick_read(pick) for pick in saved_picks])
+    result = success([_pick_read(pick) for pick in saved_picks])
+    _score_now(db, league, weeks_service.get_pick_week(db).id)
+    return result
 
 
 @router.post("/submit")
@@ -105,9 +123,11 @@ def submit_picks(
         mnf_guess_points=body.mnf_guess_points,
         mnf_guess_yards=body.mnf_guess_yards,
     )
-    return success(
+    result = success(
         WeekSubmissionRead(submitted_at=submission.submitted_at).model_dump(by_alias=True)
     )
+    _score_now(db, league, submission.week_id)
+    return result
 
 
 @router.get("/card/current")

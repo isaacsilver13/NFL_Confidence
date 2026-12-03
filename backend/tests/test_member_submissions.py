@@ -136,3 +136,37 @@ def test_submission_statuses_flag_complete_autosaved_card_without_submit(
     assert member_status["isComplete"] is True
     owner_status = next(s for s in statuses if s["userId"] == str(owner.id))
     assert owner_status["isComplete"] is False
+
+
+def test_submit_and_autosave_put_member_on_weekly_leaderboard_immediately(
+    client, db_session: Session
+):
+    owner, member, week, game = _fixture(db_session, client)
+    headers = _headers(member)
+    pick = {"gameId": str(game.id), "team": game.home_team, "confidence": 1}
+
+    # Complete autosaved card, never submitted: listed right away.
+    assert (
+        client.post(
+            "/api/v1/picks", json={"week": week.week_number, "picks": [pick]}, headers=headers
+        ).status_code
+        == 200
+    )
+    standings = client.get(
+        f"/api/v1/leaderboard/week?week={week.week_number}", headers=headers
+    ).json()["data"]["standings"]
+    assert [s["memberName"] for s in standings] == ["Member"]
+
+    # Explicit submit keeps them listed.
+    assert (
+        client.post(
+            "/api/v1/picks/submit",
+            json={"week": week.week_number, "mnfGuessPoints": 40, "mnfGuessYards": 700},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+    standings = client.get(
+        f"/api/v1/leaderboard/week?week={week.week_number}", headers=headers
+    ).json()["data"]["standings"]
+    assert [s["memberName"] for s in standings] == ["Member"]
