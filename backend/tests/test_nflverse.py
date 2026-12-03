@@ -17,6 +17,7 @@ _GAMES = "\n".join(
         "2026_12_CAR_TB,2026,REG,12,2026-11-22,13:00,CAR,10,TB,17,401000001,Raymond James,3.5",
         "2026_13_KC_LA,2026,REG,13,2026-12-03,20:15,KC,,LA,,401000002,SoFi,2.5",
         "2026_13_CHI_WAS,2026,REG,13,2026-12-06,13:00,CHI,20,WAS,20,401000003,,0",
+        "2026_13_FLEX_TBD,2026,REG,13,2026-12-07,,FLEX,,TBD,,401000005,,0",
         "2026_13_X_Y,2026,POST,13,2026-12-06,13:00,X,1,Y,2,401000004,,0",
     ]
 )
@@ -59,6 +60,7 @@ def test_team_codes_status_and_ties() -> None:
     tie = done["401000003"]
     assert (tie.home_team, tie.is_tie, tie.winning_team, tie.spread) == ("WSH", True, None, None)
     assert "401000004" not in done  # postseason ignored
+    assert "401000005" not in done  # no kickoff time yet
 
 
 def test_total_offense_is_net_yards_for_both_teams() -> None:

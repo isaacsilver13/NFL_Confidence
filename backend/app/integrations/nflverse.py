@@ -125,10 +125,16 @@ def fetch_schedule(
             continue
         away_score, home_score = _score(row["away_score"]), _score(row["home_score"])
         away, home = _code(row["away_team"]), _code(row["home_team"])
-        kickoff = _kickoff(row)
-        is_tie = away_score is not None and away_score == home_score
+        try:
+            kickoff = _kickoff(row)
+        except ValueError:
+            continue  # kickoff time not set yet (flex/TBD); skip this game, keep the week
+        status = _status(away_score, home_score, kickoff, now)
+        # Partial scores may exist mid-game; only a final game has a winner or a tie.
+        is_final = status == "final"
+        is_tie = is_final and away_score == home_score
         winner = None
-        if away_score is not None and home_score is not None and not is_tie:
+        if is_final and away_score is not None and home_score is not None and not is_tie:
             winner = away if away_score > home_score else home
         spread_team, spread = _spread(row, away, home)
         away_record, home_record = records[row["game_id"]]
@@ -140,7 +146,7 @@ def fetch_schedule(
                 kickoff_time=kickoff,
                 away_team=away,
                 home_team=home,
-                game_status=_status(away_score, home_score, kickoff, now),
+                game_status=status,
                 away_score=away_score,
                 home_score=home_score,
                 winning_team=winner,
