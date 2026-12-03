@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.core.config import get_settings
 from app.core.exceptions import NotFoundError
 from app.db.session import SessionLocal
-from app.integrations.espn import fetch_schedule
+from app.integrations.nfl_data import fetch_schedule
 from app.models.nfl_game import NflGame
 from app.models.notification_delivery import NotificationDelivery
 from app.models.reminder_preference import ReminderPreference

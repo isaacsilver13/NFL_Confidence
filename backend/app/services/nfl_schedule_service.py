@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from sqlalchemy.orm import Session
 
-from app.integrations.espn import EspnGame, fetch_total_offense
+from app.integrations.espn import EspnGame
+from app.integrations.nfl_data import fetch_total_offense
 from app.models.enums import GameStatus, WeekStatus
 from app.repositories import nfl_game_repository, nfl_week_repository
 from app.services import scoring_service
@@ -23,6 +24,10 @@ _STATUS_MAP = {status.value: status for status in GameStatus}
 # to the earliest non-complete week when this window closes too early, so
 # this buffer is a second layer of defense, not the only guard.
 _END_OF_WEEK_BUFFER = timedelta(hours=6)
+
+
+# Alternate spellings of the same team across data sources.
+_CANON = {"LA": "LAR", "WAS": "WSH"}
 
 
 def import_games(db: Session, games: list[EspnGame]) -> int:
@@ -66,20 +71,31 @@ def import_games(db: Session, games: list[EspnGame]) -> int:
                     home_team=imported_game.home_team,
                     away_team=imported_game.away_team,
                 )
+            # Keep the stored spelling of a team (LA/LAR, WAS/WSH) so picks still match.
+            codes = {}
+            for field in ("home_team", "away_team"):
+                new_code = getattr(imported_game, field)
+                old_code = getattr(db_game, field)
+                codes[new_code] = (
+                    old_code
+                    if _CANON.get(old_code, old_code) == _CANON.get(new_code, new_code)
+                    else new_code
+                )
+                setattr(db_game, field, codes[new_code])
             db_game.week_id = week.id
             db_game.kickoff_time = imported_game.kickoff_time
-            db_game.home_team = imported_game.home_team
-            db_game.away_team = imported_game.away_team
             db_game.venue_name = imported_game.venue_name
             db_game.venue_location = imported_game.venue_location
-            db_game.spread_team = imported_game.spread_team
             db_game.spread = imported_game.spread
             db_game.away_record = imported_game.away_record
             db_game.home_record = imported_game.home_record
+            spread_team = imported_game.spread_team
+            db_game.spread_team = codes.get(spread_team, spread_team) if spread_team else None
             db_game.game_status = _STATUS_MAP[imported_game.game_status]
             db_game.home_score = imported_game.home_score
             db_game.away_score = imported_game.away_score
-            db_game.winning_team = imported_game.winning_team
+            winner = imported_game.winning_team
+            db_game.winning_team = codes.get(winner, winner) if winner else None
             db_game.is_tie = imported_game.is_tie
             db_game.clock = imported_game.clock
             db_game.period = imported_game.period

@@ -8,7 +8,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import UpstreamError
-from app.integrations.espn import fetch_schedule
+from app.integrations.nfl_data import fetch_schedule
 from app.models.job_execution import JobExecution
 from app.models.league import League
 from app.services import scoring_service, weeks_service
