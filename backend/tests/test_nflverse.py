@@ -9,16 +9,17 @@ from app.integrations.espn import EspnGame
 
 _H = (
     "game_id,season,game_type,week,gameday,gametime,away_team,away_score,"
-    "home_team,home_score,espn,stadium,spread_line"
+    "home_team,home_score,result,total,espn,stadium,spread_line"
 )
 _GAMES = "\n".join(
     [
         _H,
-        "2026_12_CAR_TB,2026,REG,12,2026-11-22,13:00,CAR,10,TB,17,401000001,Raymond James,3.5",
-        "2026_13_KC_LA,2026,REG,13,2026-12-03,20:15,KC,,LA,,401000002,SoFi,2.5",
-        "2026_13_CHI_WAS,2026,REG,13,2026-12-06,13:00,CHI,20,WAS,20,401000003,,0",
-        "2026_13_FLEX_TBD,2026,REG,13,2026-12-07,,FLEX,,TBD,,401000005,,0",
-        "2026_13_X_Y,2026,POST,13,2026-12-06,13:00,X,1,Y,2,401000004,,0",
+        "2026_12_CAR_TB,2026,REG,12,2026-11-22,13:00,CAR,10,TB,17,7,27,401000001,Raymond James,3.5",
+        "2026_13_KC_LA,2026,REG,13,2026-12-03,20:15,KC,,LA,,,,401000002,SoFi,2.5",
+        "2026_13_CHI_WAS,2026,REG,13,2026-12-06,13:00,CHI,20,WAS,20,0,40,401000003,,0",
+        "2026_13_MID_GAME,2026,REG,13,2026-12-06,13:00,MID,7,GAME,3,,,401000006,,0",
+        "2026_13_FLEX_TBD,2026,REG,13,2026-12-07,,FLEX,,TBD,,,,401000005,,0",
+        "2026_13_X_Y,2026,POST,13,2026-12-06,13:00,X,1,Y,2,1,3,401000004,,0",
     ]
 )
 _STATS = (
@@ -59,6 +60,9 @@ def test_team_codes_status_and_ties() -> None:
     done = _week(13, datetime(2026, 12, 7, tzinfo=timezone.utc))
     tie = done["401000003"]
     assert (tie.home_team, tie.is_tie, tie.winning_team, tie.spread) == ("WSH", True, None, None)
+    # running scores without a result are a game in progress, not a final
+    assert done["401000006"].game_status == "live"
+    assert done["401000006"].winning_team is None
     assert "401000004" not in done  # postseason ignored
     assert "401000005" not in done  # no kickoff time yet
 

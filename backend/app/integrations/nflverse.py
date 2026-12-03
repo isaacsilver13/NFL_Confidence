@@ -8,7 +8,7 @@ keep their identity. It has no live clock or quarter, and team yardage lands nig
 import csv
 import io
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -26,10 +26,6 @@ _CACHE_SECONDS = 60.0
 _KICKOFF_TZ = ZoneInfo("America/New_York")
 # nflverse codes that differ from the ESPN codes the app stores.
 _TEAM_CODES = {"LA": "LAR", "WAS": "WSH"}
-# Scores can appear before a game ends, so a game only counts as final once it has been
-# running this long. ponytail: if nflverse proves to publish only final scores, drop this.
-_MIN_FINAL_AGE = timedelta(hours=3, minutes=30)
-
 _cache: dict[str, tuple[float, list[dict[str, str]]]] = {}
 
 
@@ -67,12 +63,11 @@ def _kickoff(row: dict[str, str]) -> datetime:
     return local.astimezone(timezone.utc)
 
 
-def _status(away: int | None, home: int | None, kickoff: datetime, now: datetime) -> str:
-    if now < kickoff:
-        return "scheduled"
-    if away is not None and home is not None and now >= kickoff + _MIN_FINAL_AGE:
+def _status(row: dict[str, str], kickoff: datetime, now: datetime) -> str:
+    """nflverse has no status column. `result` (the final margin) is blank until a game ends."""
+    if row["result"] != "":
         return "final"
-    return "live"
+    return "live" if now >= kickoff else "scheduled"
 
 
 def _spread(row: dict[str, str], away: str, home: str) -> tuple[str | None, float | None]:
@@ -129,7 +124,7 @@ def fetch_schedule(
             kickoff = _kickoff(row)
         except ValueError:
             continue  # kickoff time not set yet (flex/TBD); skip this game, keep the week
-        status = _status(away_score, home_score, kickoff, now)
+        status = _status(row, kickoff, now)
         # Partial scores may exist mid-game; only a final game has a winner or a tie.
         is_final = status == "final"
         is_tie = is_final and away_score == home_score
