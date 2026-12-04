@@ -96,7 +96,7 @@ Body:
 ## Weekly Report (implemented)
 
 Trigger:
-Tuesday, 9:00 AM Eastern (`weekly_report` scheduled job)
+Tuesday, 8:00 AM Chicago (`weekly_report` scheduled job)
 
 Recipients:
 League commissioners only (league members with the owner role)
@@ -109,6 +109,12 @@ Send only if:
 
 Subject:
 `<League Name>: Week X Report`
+
+Contents: the week's scoreboard, standings, payments and every pick, followed by a
+second section with the last 7 days of member app usage (logins, time in the app,
+page views, who to follow up with). The usage section is best-effort: if it fails
+the league report still sends without it. There is no separate usage email, so a
+week with no completed week sends neither.
 
 Body:
 A single-page HTML report (inline-styled for email-client compatibility,

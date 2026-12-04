@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.exceptions import NotFoundError
 from app.db.session import SessionLocal
 from app.integrations.nfl_data import fetch_schedule
+from app.jobs.usage_report import usage_section_html
 from app.models.nfl_game import NflGame
 from app.models.notification_delivery import NotificationDelivery
 from app.models.reminder_preference import ReminderPreference
@@ -226,7 +227,12 @@ def _send_weekly_report(db: Session) -> int:
     if not pending:
         return 0
 
-    html = report_service.render_weekly_report_html(db, league=league, week_number=week.week_number)
+    html = report_service.render_weekly_report_html(
+        db,
+        league=league,
+        week_number=week.week_number,
+        extra_html=usage_section_html(db),
+    )
     subject = f"{league.name}: Week {week.week_number} Report"
     for commissioner in pending:
         send_email(to=commissioner.user.email, subject=subject, html=html)

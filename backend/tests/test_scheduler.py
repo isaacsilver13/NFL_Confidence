@@ -141,6 +141,45 @@ def test_weekly_report_emails_commissioners_once_per_completed_week(
     assert [message["to"] for message in sent] == [owner.email]
     assert "Week 1" in str(sent[0]["subject"])
     assert "BUF" in str(sent[0]["html"])
+    assert "NFL Confidence member usage" in str(sent[0]["html"])  # usage rides in the same email
+
+
+def test_weekly_report_still_sends_when_the_usage_section_fails(
+    db_session: Session, monkeypatch
+) -> None:
+    owner = _make_user(db_session, "owner")
+    league = league_service.create_league(
+        db_session, owner=owner, name="Report Test League", season=2026
+    )
+    now = datetime.now(timezone.utc)
+    db_session.add(
+        NflWeek(
+            season=league.season,
+            week_number=1,
+            start_date=now - timedelta(days=8),
+            end_date=now - timedelta(days=1),
+            status=WeekStatus.COMPLETE,
+        )
+    )
+    db_session.commit()
+    sent: list[dict[str, object]] = []
+    monkeypatch.setattr(nfl_schedule, "send_email", lambda **kwargs: sent.append(kwargs))
+    monkeypatch.setattr(nfl_schedule, "usage_section_html", lambda db: "")
+
+    assert nfl_schedule.send_weekly_report(db_session) == 1
+    assert "member usage" not in str(sent[0]["html"])
+
+
+def test_weekly_report_is_skipped_when_no_week_has_completed(
+    db_session: Session, monkeypatch
+) -> None:
+    owner = _make_user(db_session, "owner")
+    league_service.create_league(db_session, owner=owner, name="Quiet League", season=2026)
+    sent: list[dict[str, object]] = []
+    monkeypatch.setattr(nfl_schedule, "send_email", lambda **kwargs: sent.append(kwargs))
+
+    assert nfl_schedule.send_weekly_report(db_session) == 0
+    assert sent == []  # a quiet week sends nothing, usage section included
 
 
 def test_a_failed_reminder_send_never_re_emails_members_already_sent(

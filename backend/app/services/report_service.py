@@ -65,7 +65,9 @@ def _game_card_html(game: NflGame) -> str:
     """
 
 
-def render_weekly_report_html(db: Session, *, league: League, week_number: int) -> str:
+def render_weekly_report_html(
+    db: Session, *, league: League, week_number: int, extra_html: str = ""
+) -> str:
     week = nfl_week_repository.get_by_season_and_week(
         db, season=league.season, week_number=week_number
     )
@@ -200,6 +202,8 @@ def render_weekly_report_html(db: Session, *, league: League, week_number: int) 
             {grid_rows}
           </table>
         </div>
+
+        {extra_html}
 
         <p style="margin-top:24px;font-size:12px;color:#8a8f9c;">
           Generated {escape(datetime.now().strftime('%b %d, %Y'))} from live league data.
