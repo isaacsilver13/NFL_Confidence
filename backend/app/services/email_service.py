@@ -73,13 +73,15 @@ def send_league_invitation(
 
 
 def send_weekly_reminder(
-    *, to: str, season: int, week_number: int, remaining_picks: int, deadline: str, picks_link: str
+    *, to: str, week_number: int, remaining_picks: int, deadline: str, picks_link: str
 ) -> None:
     subject = "Don't forget your NFL Confidence Picks"
+    noun = "pick" if remaining_picks == 1 else "picks"
     html = (
-        f"<p>You have <strong>{remaining_picks}</strong> pick(s) remaining for "
-        f"NFL season {season}, week {week_number}.</p>"
-        f"<p>Picks lock at {escape(deadline)} when the first game kicks off.</p>"
-        f'<p><a href="{escape(picks_link, quote=True)}">Submit your picks</a></p>'
+        f"<p>Hi! You still need to make <strong>{remaining_picks} {noun}</strong> "
+        f"for Week {week_number} of the NFL Confidence Pool.</p>"
+        f"<p>Picks close when the first game kicks off ({escape(deadline)}). "
+        "After that, the whole week is locked.</p>"
+        f'<p><a href="{escape(picks_link, quote=True)}">Make my picks</a></p>'
     )
     send_email(to=to, subject=subject, html=html)

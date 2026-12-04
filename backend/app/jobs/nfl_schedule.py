@@ -3,6 +3,7 @@
 import argparse
 import logging
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -126,6 +127,12 @@ def lock_expired_picks() -> int:
         return locked
 
 
+def _friendly_deadline(deadline: datetime) -> str:
+    """e.g. 'Sunday, Dec 6 at 12:00 PM CST' in the league's timezone."""
+    local = deadline.astimezone(ZoneInfo(get_settings().scheduler_timezone))
+    return f"{local:%A, %b} {local.day} at {local.hour % 12 or 12}:{local:%M %p %Z}"
+
+
 def _send_weekly_reminders(db: Session) -> int:
     league = league_repository.get_active(db)
     if league is None:
@@ -167,10 +174,9 @@ def _send_weekly_reminders(db: Session) -> int:
             continue
         send_weekly_reminder(
             to=member.user.email,
-            season=league.season,
             week_number=week.week_number,
             remaining_picks=remaining,
-            deadline=deadline.isoformat(),
+            deadline=_friendly_deadline(deadline),
             picks_link=f"{get_settings().app_url.rstrip('/')}/picks",
         )
         db.add(

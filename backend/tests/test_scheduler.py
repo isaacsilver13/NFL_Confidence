@@ -88,6 +88,10 @@ def test_weekly_reminders_target_incomplete_members_and_are_idempotent(
     assert nfl_schedule.send_weekly_reminders(db_session) == 1
     assert nfl_schedule.send_weekly_reminders(db_session) == 0
     assert [message["to"] for message in sent] == [incomplete.email]
+    # The job hands over the readable Chicago-time deadline, not a raw ISO timestamp.
+    deadline = str(sent[0]["deadline"])
+    assert deadline == nfl_schedule._friendly_deadline(min(g.kickoff_time for g in games))
+    assert deadline.endswith(("CST", "CDT"))
 
 
 def test_weekly_report_emails_commissioners_once_per_completed_week(
