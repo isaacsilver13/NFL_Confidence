@@ -67,6 +67,16 @@ def test_team_codes_status_and_ties() -> None:
     assert "401000005" not in done  # no kickoff time yet
 
 
+def test_logs_early_final_and_week_counts(caplog) -> None:
+    caplog.set_level("INFO", logger="app.integrations.nflverse")
+    _week(13, datetime(2026, 12, 6, 19, tzinfo=timezone.utc))  # one hour after the 1pm ET kickoff
+    assert "EARLY final game=2026_13_CHI_WAS" in caplog.text
+    assert "week=13 final=1 live=2 scheduled=0" in caplog.text
+    caplog.clear()
+    _week(13, datetime(2026, 12, 6, 22, tzinfo=timezone.utc))  # three hours in: filled is normal
+    assert "EARLY" not in caplog.text
+
+
 def test_total_offense_is_net_yards_for_both_teams() -> None:
     assert nflverse.fetch_total_offense("401000001", client=_client()) == 933
 
