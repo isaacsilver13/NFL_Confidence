@@ -7,8 +7,10 @@ keep their identity. It has no live clock or quarter, and team yardage lands nig
 
 import csv
 import io
+import logging
 import time
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -26,6 +28,9 @@ _CACHE_SECONDS = 60.0
 _KICKOFF_TZ = ZoneInfo("America/New_York")
 # nflverse codes that differ from the ESPN codes the app stores.
 _TEAM_CODES = {"LA": "LAR", "WAS": "WSH"}
+# A `result` filled sooner than this after kickoff means nflverse marked a game final mid-play.
+_MIN_GAME = timedelta(minutes=135)
+logger = logging.getLogger(__name__)
 _cache: dict[str, tuple[float, list[dict[str, str]]]] = {}
 
 
@@ -125,6 +130,13 @@ def fetch_schedule(
         except ValueError:
             continue  # kickoff time not set yet (flex/TBD); skip this game, keep the week
         status = _status(row, kickoff, now)
+        if status == "final" and now - kickoff < _MIN_GAME:
+            logger.warning(
+                "nflverse EARLY final game=%s result=%s minutes_after_kickoff=%d",
+                row["game_id"],
+                row["result"],
+                (now - kickoff).total_seconds() // 60,
+            )
         # Partial scores may exist mid-game; only a final game has a winner or a tie.
         is_final = status == "final"
         is_tie = is_final and away_score == home_score
@@ -156,6 +168,14 @@ def fetch_schedule(
                 home_record=home_record,
             )
         )
+    counts = Counter(g.game_status for g in games)
+    logger.info(
+        "nflverse week=%s final=%d live=%d scheduled=%d",
+        week_number,
+        counts["final"],
+        counts["live"],
+        counts["scheduled"],
+    )
     return games
 
 
