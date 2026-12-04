@@ -147,7 +147,8 @@ def _names(names: list[str]) -> str:
     return escape(", ".join(names)) if names else "Nobody"
 
 
-def render_email_html(data: dict[str, list[dict]], since: date, until: date) -> str:
+def render_section_html(data: dict[str, list[dict]], since: date, until: date) -> str:
+    """The usage report as an embeddable block (no <html>): it rides inside the weekly report."""
     users = data["users"]
     total = len(users)
     logins = {r["user_id"]: r for r in data["logins_per_user"]}
@@ -252,10 +253,8 @@ def render_email_html(data: dict[str, list[dict]], since: date, until: date) -> 
         "zero logins. Tracking started on 14 November 2026.</td></tr>"
     )
     return (
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1'></head>"
-        f"<body style='margin:0;background:#fbfaf8;color:#1c1f24;font-family:{_FONT}'>"
-        "<table role='presentation' width='100%' cellspacing='0' cellpadding='0'><tr><td align='center' style='padding:24px 12px'>"
-        f"<table role='presentation' width='100%' cellspacing='0' cellpadding='0' style='max-width:640px;text-align:left'>{body}</table>"
-        "</td></tr></table></body></html>"
+        f'<div style="font-family:{_FONT};color:#1c1f24;margin-top:32px;padding-top:20px;'
+        'border-top:2px solid #1c2230">'
+        "<table role='presentation' width='100%' cellspacing='0' cellpadding='0' "
+        f"style='max-width:640px;text-align:left'>{body}</table></div>"
     )

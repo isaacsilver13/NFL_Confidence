@@ -1,14 +1,14 @@
-"""The weekly usage report email: rendering, the job, and its SQL on seeded rows."""
+"""The usage section of the weekly report: rendering, fail-soft job, and its SQL on seeded rows."""
 
+import re
 from datetime import date, datetime, timezone
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.jobs import usage_report
 from app.models.audit_log import AuditLog
-from app.models.enums import LeagueRole
-from app.models.league_member import LeagueMember
 from app.models.usage_event import UsageEvent
 from app.models.user import User
 from app.services import usage_report_service
@@ -40,7 +40,7 @@ DATA = {
 
 
 def test_email_html_is_email_safe_and_escaped() -> None:
-    html = usage_report_service.render_email_html(DATA, SINCE, UNTIL)
+    html = usage_report_service.render_section_html(DATA, SINCE, UNTIL)
     # Gmail drops CSS variables, <style> blocks it does not know, scripts and inline SVG.
     for banned in ("var(", "<svg", "<script", "<style"):
         assert banned not in html
@@ -50,7 +50,7 @@ def test_email_html_is_email_safe_and_escaped() -> None:
 
 
 def test_email_html_summarises_the_period() -> None:
-    html = usage_report_service.render_email_html(DATA, SINCE, UNTIL)
+    html = usage_report_service.render_section_html(DATA, SINCE, UNTIL)
     assert "2 of 4 members used the app in this period" in html
     assert "1 were quiet and 1 have no tracked activity" in html  # Dan quiet, Cara no data
     assert "5 min" in html  # 10 heartbeat buckets x 30 s
@@ -60,54 +60,40 @@ def test_email_html_summarises_the_period() -> None:
 
 def test_email_html_renders_with_no_activity() -> None:
     empty = {name: [] for name in DATA}
-    html = usage_report_service.render_email_html(empty, SINCE, UNTIL)
+    html = usage_report_service.render_section_html(empty, SINCE, UNTIL)
     assert "0 of 0 members" in html
     assert "No activity in this period" in html
 
 
-@pytest.fixture()
-def sent(monkeypatch: pytest.MonkeyPatch, db_session: Session) -> list[dict]:
-    calls: list[dict] = []
-    monkeypatch.setattr(usage_report, "send_email", lambda **kw: calls.append(kw))
-
-    class _Session:  # hand the job the test transaction instead of a new connection
-        def __enter__(self):
-            return db_session
-
-        def __exit__(self, *exc):
-            return False
-
-    monkeypatch.setattr(usage_report, "SessionLocal", _Session)
-    return calls
+def test_section_is_embeddable_not_a_whole_document() -> None:
+    html = usage_report_service.render_section_html(DATA, SINCE, UNTIL)
+    assert "<html" not in html and "<body" not in html
+    assert "NFL Confidence member usage" in html
 
 
-def test_job_does_nothing_without_a_league(sent: list[dict]) -> None:
-    assert usage_report.send_weekly_usage_report() == 0
-    assert sent == []
+def test_section_wrapper_style_is_not_broken_by_the_font_quotes() -> None:
+    html = usage_report_service.render_section_html(DATA, SINCE, UNTIL)
+    # The font family contains single quotes, so the attribute must be double-quoted or the
+    # browser drops everything after font-family (including the divider above the section).
+    style = re.match(r'<div style="([^"]*)"', html)
+    assert style, "wrapper style attribute is truncated"
+    assert "border-top:2px solid" in style.group(1) and "margin-top:32px" in style.group(1)
 
 
-def test_job_sends_one_email_to_every_commissioner(
-    sent: list[dict], db_session: Session, league_with_owner, owner_user, another_user
+def test_usage_section_html_builds_from_the_database(db_session: Session) -> None:
+    assert "NFL Confidence member usage" in usage_report.usage_section_html(db_session)
+
+
+def test_usage_section_failure_returns_empty_and_keeps_the_session_usable(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    co = User(google_id="g-co", email="co@example.com", display_name="Co")
-    db_session.add(co)
-    db_session.flush()
-    db_session.add(
-        LeagueMember(league_id=league_with_owner.id, user_id=co.id, role=LeagueRole.OWNER)
-    )
-    db_session.add(
-        LeagueMember(
-            league_id=league_with_owner.id, user_id=another_user.id, role=LeagueRole.MEMBER
-        )
-    )
-    db_session.flush()
+    def boom(*args, **kwargs):
+        db_session.execute(text("SELECT * FROM table_that_does_not_exist"))
 
-    assert usage_report.send_weekly_usage_report() == 2
-    assert len(sent) == 1  # one email, not one per commissioner
-    assert sorted(sent[0]["to"]) == sorted([owner_user.email, "co@example.com"])
-    assert another_user.email not in sent[0]["to"]  # plain members never get it
-    assert sent[0]["subject"].startswith("NFL Confidence usage: ")
-    assert "NFL Confidence member usage" in sent[0]["html"]
+    monkeypatch.setattr(usage_report_service, "collect", boom)
+    assert usage_report.usage_section_html(db_session) == ""
+    # The failed query must not leave the caller's transaction aborted.
+    assert db_session.execute(text("SELECT 1")).scalar() == 1
 
 
 def _at(day: int, hour: int = 15, minute: int = 0) -> datetime:
