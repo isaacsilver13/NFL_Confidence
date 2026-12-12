@@ -97,6 +97,27 @@ describe('WeekRecap', () => {
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
   })
 
+  it('starts the replay when the week finishes while the page is open', () => {
+    vi.useFakeTimers()
+    mockReducedMotion(true)
+    const pending = pick('d', '2026-11-10T01:15:00Z', 'SF', 4, 'unscored')
+    const { container, rerender } = render(<WeekRecap picks={[...picks, pending]} />)
+    expect(container).toBeEmptyDOMElement()
+
+    rerender(<WeekRecap picks={[...picks, { ...pending, outcome: 'correct', pointsEarned: 4 }]} />)
+    expect(screen.getByRole('listitem', { name: 'Game 4: 11 cumulative points' })).toBeVisible()
+  })
+
+  it('ignores cancelled games', () => {
+    mockReducedMotion(true)
+    const cancelled = {
+      ...pick('x', '2026-11-08T18:00:00Z', 'NE', 6, 'unscored'),
+      status: 'cancelled',
+    }
+    render(<WeekRecap picks={[...picks, cancelled]} />)
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+  })
+
   it('stays hidden until every counted pick is scored', () => {
     const { container } = render(
       <WeekRecap picks={[...picks, pick('d', '2026-11-10T01:15:00Z', 'SF', 4, 'unscored')]} />,

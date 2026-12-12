@@ -11,7 +11,10 @@ function prefersReducedMotion(): boolean {
 
 /** Scored picks in kickoff order, or null while any non-voided pick is still unscored. */
 function recapPicks(picks: HistoricalPick[]): HistoricalPick[] | null {
-  const counted = picks.filter((pick) => !pick.isVoided && pick.outcome !== 'voided')
+  // Cancelled games are never scored, so they would otherwise hold the recap back forever.
+  const counted = picks.filter(
+    (pick) => !pick.isVoided && pick.outcome !== 'voided' && pick.status !== 'cancelled',
+  )
   if (counted.length === 0 || counted.some((pick) => pick.outcome === 'unscored')) return null
   return [...counted].sort((a, b) => a.kickoff.localeCompare(b.kickoff))
 }
@@ -23,8 +26,14 @@ function recapPicks(picks: HistoricalPick[]): HistoricalPick[] | null {
  */
 export function WeekRecap({ picks }: { picks: HistoricalPick[] }) {
   const games = recapPicks(picks)
+  // Mounting the replay only once the week is complete means a week that finishes while the
+  // page is open starts from a fresh replay state (and the full chart under reduced motion).
+  return games ? <RecapReplay games={games} /> : null
+}
+
+function RecapReplay({ games }: { games: HistoricalPick[] }) {
   const [reduced] = useState(prefersReducedMotion)
-  const count = games?.length ?? 0
+  const count = games.length
   const [step, setStep] = useState(reduced ? count : 0)
   const [wantsPlay, setWantsPlay] = useState(!reduced)
   const playing = wantsPlay && step < count
@@ -34,8 +43,6 @@ export function WeekRecap({ picks }: { picks: HistoricalPick[] }) {
     const timer = window.setTimeout(() => setStep((value) => value + 1), RECAP_STEP_MS)
     return () => window.clearTimeout(timer)
   }, [playing, step])
-
-  if (!games) return null
 
   const cumulative = games.reduce<number[]>(
     (totals, pick) => [...totals, (totals.at(-1) ?? 0) + (pick.pointsEarned ?? 0)],
