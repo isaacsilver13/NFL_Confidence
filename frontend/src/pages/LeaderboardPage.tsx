@@ -7,6 +7,7 @@ import { fetchCurrentWeek, fetchStartedWeeks } from '@/api/nfl'
 import { LastRefreshed } from '@/components/nfl/LastRefreshed'
 import { AllPicksModal } from '@/components/leaderboard/AllPicksModal'
 import { OutcomeScenariosModal } from '@/components/leaderboard/OutcomeScenariosModal'
+import { ScoreFeed } from '@/components/leaderboard/ScoreFeed'
 import { Button } from '@/components/ui/Button'
 import { SortableTh } from '@/components/ui/SortableTable'
 import { useTableSort } from '@/components/ui/useTableSort'
@@ -300,6 +301,7 @@ export function LeaderboardPage({
       {query.data && query.data.standings.length === 0 && (
         <p className="text-slate-600 dark:text-night-text">No completed results for this week.</p>
       )}
+      {selectedWeek !== undefined && <ScoreFeed week={selectedWeek} />}
       {query.data?.impactfulGames && query.data.impactfulGames.length > 0 && (
         <section
           aria-labelledby="impactful-games-heading"
