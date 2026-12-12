@@ -39,6 +39,10 @@ test.describe('dashboard sections (mobile)', () => {
       .getByRole('group', { name: /^Winner for/ })
       .first()
       .getByRole('button')
+    // Confidence values stay hidden until the card's Points button opens its chooser.
+    const pointsButton = authedPage.locator('[aria-controls^="confidence-"]').first()
+    expectComfortableTapTarget(await pointsButton.boundingBox())
+    await pointsButton.click()
     const confidenceButtons = authedPage
       .getByRole('group', { name: /^Confidence for/ })
       .first()
@@ -54,7 +58,10 @@ test.describe('dashboard sections (mobile)', () => {
     }
   })
 
-  test('picks progress starts below navigation and scrolls out of view', async ({ authedPage }) => {
+  // Phones: the card summary scrolls away with the page. md (768px) and up: it sticks beside the games.
+  test('picks progress starts below navigation; scrolls away on phones, sticks on wide screens', async ({
+    authedPage,
+  }) => {
     await authedPage.getByRole('link', { name: 'Picks', exact: true }).click()
 
     const header = authedPage.locator('header').first()
@@ -67,7 +74,14 @@ test.describe('dashboard sections (mobile)', () => {
     expect(progressBox).not.toBeNull()
     expect(progressBox!.y).toBeGreaterThanOrEqual(headerBox!.y + headerBox!.height - 1)
     await authedPage.mouse.wheel(0, 400)
-    await expect.poll(async () => (await progressBar.boundingBox())?.y).toBeLessThan(0)
+    if ((authedPage.viewportSize()?.width ?? 0) >= 768) {
+      await expect
+        .poll(async () => (await progressBar.boundingBox())?.y)
+        .toBeGreaterThanOrEqual(headerBox!.y + headerBox!.height - 1)
+      await expect(progressBar).toBeInViewport()
+    } else {
+      await expect.poll(async () => (await progressBar.boundingBox())?.y).toBeLessThan(0)
+    }
     await expect(header).toBeInViewport()
   })
 

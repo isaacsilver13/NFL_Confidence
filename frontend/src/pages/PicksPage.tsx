@@ -1,9 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { AlertTriangle, Check } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
 import { savePicks, submitPicks } from '@/api/nfl'
 import { fetchCurrentPicksCard } from '@/api/session'
+import { getTeamName } from '@/assets/teamLogos'
 import { LastRefreshed } from '@/components/nfl/LastRefreshed'
 import { TeamLogo } from '@/components/nfl/TeamLogo'
 import { getTeamSelectionStyle } from '@/components/nfl/teamPalette'
@@ -134,11 +143,13 @@ function GamesForm({
   games,
   picks,
   submission,
+  chooser,
 }: {
   week: NflWeek
   games: NflGame[]
   picks: NflPick[]
   submission: WeekSubmission
+  chooser: ChooserState
 }) {
   const queryClient = useQueryClient()
   const [drafts, setDrafts] = useState<PickDrafts>(() => initialDrafts(games, picks))
@@ -162,6 +173,7 @@ function GamesForm({
   const saveTimerRef = useRef<number | null>(null)
   const pendingSaveRef = useRef<PendingSave | null>(null)
   const savingRef = useRef(false)
+  const { openChooserId, setOpenChooserId, focusedIdRef } = chooser
 
   useEffect(() => {
     if (locksAt === null || isLocked) return
@@ -172,6 +184,14 @@ function GamesForm({
   useEffect(() => {
     isLockedRef.current = isLocked
   }, [isLocked])
+
+  // A saved pick changes the form's key and remounts it, which drops focus to <body>.
+  useEffect(() => {
+    const id = focusedIdRef.current
+    if (id && document.activeElement === document.body) {
+      document.getElementById(id)?.focus({ preventScroll: true })
+    }
+  }, [focusedIdRef])
 
   useEffect(() => {
     return () => {
@@ -342,99 +362,37 @@ function GamesForm({
     scheduleSave({ drafts: draftsRef.current, version: draftVersionRef.current }, 0)
   }
 
+  // One chooser open at a time; picking a team on another card closes it.
+  function chooseTeam(gameId: string, team: string) {
+    if (openChooserId !== gameId) setOpenChooserId(null)
+    updateDraft(gameId, { team })
+  }
+
+  // Focus moves back to the Points button before the chooser goes inert.
+  function chooseConfidence(gameId: string, confidence: string) {
+    focusPointsButton(gameId)
+    setOpenChooserId(null)
+    updateDraft(gameId, { confidence })
+  }
+
+  function jumpToGame(gameId: string) {
+    if (!isLocked) setOpenChooserId(gameId)
+    focusPointsButton(gameId)
+    const card = document.getElementById(`game-${gameId}`)
+    if (card && 'scrollIntoView' in card) {
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      card.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' })
+    }
+  }
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="-mx-1 space-y-2 rounded-2xl border border-slate-200 bg-surface/95 px-4 py-2 shadow-sm dark:border-night-line dark:bg-night-card/95 sm:mx-0 sm:space-y-3 sm:py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-          <p className="text-sm font-black text-primary dark:text-night-ink sm:text-lg">
-            {pickedCount} of {games.length} picked
-          </p>
-          <div className="flex items-center gap-2">
-            {hasConflicts ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-danger/10 px-2.5 py-1 text-xs font-black uppercase tracking-[0.1em] text-danger sm:px-3 sm:py-1.5 sm:tracking-[0.12em]">
-                <AlertTriangle size={14} aria-hidden="true" /> Resolve conflicts
-              </span>
-            ) : pickedCount === games.length ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-1 text-xs font-black uppercase tracking-[0.1em] text-accent sm:px-3 sm:py-1.5 sm:tracking-[0.12em]">
-                <Check size={14} aria-hidden="true" /> Complete
-              </span>
-            ) : null}
-          </div>
-        </div>
-        <div
-          role="progressbar"
-          aria-label="Games picked"
-          aria-valuemin={0}
-          aria-valuemax={games.length}
-          aria-valuenow={pickedCount}
-          className="h-1.5 overflow-hidden rounded-full bg-surface-muted dark:bg-night-hover sm:h-2"
-        >
-          <div
-            className={`h-full rounded-full transition-[width] ${hasConflicts ? 'bg-danger' : 'bg-accent'}`}
-            style={{ width: `${games.length ? (pickedCount / games.length) * 100 : 0}%` }}
-          />
-        </div>
-        <p
-          role="status"
-          className={`text-xs font-semibold sm:text-sm ${submission.submittedAt ? 'text-accent' : 'text-ink-muted dark:text-night-muted'}`}
-        >
-          {submission.submittedAt
-            ? `Submitted ${formatSubmittedAt(submission.submittedAt)}`
-            : 'Not yet submitted'}
-        </p>
-        {requiresGuess && !isLocked && (
-          <div className="grid grid-cols-2 gap-2 text-xs font-semibold sm:text-sm">
-            <label className="block">
-              Monday Night total points
-              <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={300}
-                value={mnfPoints}
-                onChange={(event) => updateGuess('points', event.target.value)}
-                className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 dark:border-night-line-strong dark:bg-night-page"
-              />
-            </label>
-            <label className="block">
-              Monday Night total offense (yards)
-              <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={2000}
-                value={mnfYards}
-                onChange={(event) => updateGuess('yards', event.target.value)}
-                className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 dark:border-night-line-strong dark:bg-night-page"
-              />
-            </label>
-            <p className="col-span-2 text-xs text-ink-muted dark:text-night-muted">
-              Tie-breaker only. Required to submit.
-            </p>
-          </div>
-        )}
-        <div
-          className="-mx-4 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
-          role="list"
-          aria-label="Confidence values"
-        >
-          {confidenceValues.map((value) => {
-            const usedBy = confidenceUsageByValue.get(value) ?? []
-            const isConflict = usedBy.length > 1
-            return (
-              <span
-                key={value}
-                role="listitem"
-                aria-label={`Confidence ${value}${usedBy.length ? ' used' : ' available'}${isConflict ? ', conflict' : ''}`}
-                className={`inline-flex h-6 min-w-6 shrink-0 items-center justify-center gap-0.5 rounded-md border px-1 text-[11px] font-bold sm:h-7 sm:min-w-7 sm:px-1.5 sm:text-xs ${isConflict ? 'border-danger bg-danger/10 text-danger' : usedBy.length ? 'border-slate-300 bg-surface-muted text-ink-muted line-through dark:border-night-line-strong dark:bg-night-page dark:text-night-faint' : 'border-accent/40 bg-accent/5 text-accent'}`}
-              >
-                {usedBy.length > 0 && <Check size={11} aria-hidden="true" />}
-                {value}
-              </span>
-            )
-          })}
-        </div>
-      </div>
+    <form
+      onSubmit={handleSubmit}
+      onFocus={(event) => {
+        focusedIdRef.current = event.target.id || null
+      }}
+      className="space-y-4"
+    >
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-5 dark:border-night-line">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent">
@@ -468,261 +426,347 @@ function GamesForm({
         </div>
       )}
 
-      {confidenceConflicts.length > 0 && (
-        <div
-          role="alert"
-          className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger"
-        >
-          <p className="font-bold">Conflicting picks</p>
-          <p className="mt-1">
-            These picks will be voided unless fixed. They remain invalid until fixed because each
-            confidence value can be used only once.
-          </p>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            {confidenceConflicts.map(([confidence, gameIds]) => (
-              <li key={confidence}>
-                <button
-                  type="button"
-                  className="text-left font-semibold underline decoration-danger/40 underline-offset-2 hover:decoration-danger"
-                  onClick={() => {
-                    const firstGame = document.getElementById(`game-${gameIds[0]}`)
-                    if (firstGame && 'scrollIntoView' in firstGame) {
-                      firstGame.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                    }
-                  }}
-                >
-                  {confidence} point{confidence === 1 ? '' : 's'}:{' '}
-                  {gameIds
-                    .map((gameId) => {
-                      const game = games.find((candidate) => candidate.id === gameId)
-                      return game ? `${game.awayTeam} at ${game.homeTeam}` : gameId
-                    })
-                    .join(', ')}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {games.map((game) => {
-        const draft = drafts[game.id] ?? { team: '', confidence: '' }
-        const selectedConfidence = Number(draft.confidence)
-        const isPicked = isCompleteDraft(game, draft, games.length)
-        const isConflicting = conflictingGameIds.has(game.id)
-        return (
-          <fieldset
-            key={game.id}
-            id={`game-${game.id}`}
-            data-testid={`pick-card-${game.id}`}
-            className={`animate-slide-up overflow-hidden rounded-2xl border bg-surface shadow-sm transition-shadow hover:shadow-md dark:bg-night-card ${isConflicting ? 'border-danger bg-danger/5 dark:border-danger' : isPicked ? 'border-accent/70 bg-accent/5 dark:border-accent/70' : 'border-slate-200 dark:border-night-line'}`}
+      <div className="grid gap-4 md:grid-cols-[minmax(0,1.67fr)_minmax(15rem,1fr)] md:items-start">
+        {/* Phones: this wrapper dissolves (`contents`) so the card summary sits above the games
+            and the submit bar sticks to the bottom of the screen. md and up: the summary column
+            sticks just below the app header. */}
+        <div className="contents md:sticky md:top-20 md:col-start-2 md:row-start-1 md:block md:max-h-[calc(100dvh-6rem)] md:space-y-3 md:overflow-y-auto">
+          <section
+            aria-label="Your card"
+            className="space-y-2.5 rounded-2xl border border-slate-200 bg-surface p-4 shadow-sm dark:border-night-line dark:bg-night-card"
           >
-            <legend className="sr-only">
-              {game.awayTeam} at {game.homeTeam}
-            </legend>
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-200 bg-surface-muted/60 px-3 py-2 text-xs dark:border-night-line dark:bg-slate-950/50">
-              <p className="font-semibold uppercase tracking-[0.14em] text-ink-muted dark:text-night-muted">
-                {formatKickoff(game.kickoff)} · {game.status}
-                <span className="normal-case tracking-normal text-ink-muted/80 dark:text-night-faint">
-                  {' '}
-                  · {game.venueName ?? 'Venue unavailable'}
-                  {game.venueLocation && ` · ${game.venueLocation}`} · Line:{' '}
-                  {game.spreadTeam && game.spread !== null
-                    ? `${game.spreadTeam} ${formatSpread(game.spread)}`
-                    : 'Not available'}
-                </span>
-              </p>
-              <span
-                style={draft.team && !isConflicting ? getTeamSelectionStyle(draft.team) : undefined}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-black uppercase tracking-[0.12em] ${isConflicting ? 'text-danger' : 'text-ink-muted dark:text-night-muted'}`}
-              >
-                {isConflicting ? (
-                  <AlertTriangle size={13} aria-hidden="true" />
-                ) : isPicked ? (
-                  <Check size={13} aria-hidden="true" />
-                ) : null}
-                {isConflicting
-                  ? 'Conflict'
-                  : draft.team
-                    ? `${draft.team} selected${isPicked ? ' · Picked' : ''}`
-                    : 'Not picked'}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-black text-primary dark:text-night-ink">Your card</h2>
+              <span className="rounded-md bg-surface-muted px-2 py-0.5 text-xs font-bold text-ink dark:bg-night-hover dark:text-night-ink">
+                {pickedCount} of {games.length} picked
               </span>
             </div>
-            <div className="flex flex-col gap-3 p-3 sm:p-4 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
-              <div className="min-w-0 lg:w-64 lg:shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <TeamLogo code={game.awayTeam} decorative />
-                    <span
-                      data-testid={`team-name-${game.id}-away`}
-                      className={`truncate text-base font-bold ${game.status === 'final' && !game.isTie && game.winningTeam === game.awayTeam ? 'text-accent' : ''}`}
+            <div
+              role="progressbar"
+              aria-label="Games picked"
+              aria-valuemin={0}
+              aria-valuemax={games.length}
+              aria-valuenow={pickedCount}
+              className="h-2 overflow-hidden rounded-full bg-surface-muted dark:bg-night-hover"
+            >
+              <div
+                className={`h-full rounded-full transition-[width] ${hasConflicts ? 'bg-danger' : 'bg-accent'}`}
+                style={{ width: `${games.length ? (pickedCount / games.length) * 100 : 0}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p
+                role="status"
+                className={`text-sm font-semibold ${submission.submittedAt ? 'text-accent' : 'text-ink-muted dark:text-night-muted'}`}
+              >
+                {submission.submittedAt
+                  ? `Submitted ${formatSubmittedAt(submission.submittedAt)}`
+                  : 'Not yet submitted'}
+              </p>
+              {hasConflicts ? (
+                <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-danger/10 px-2.5 py-1 text-xs font-black uppercase tracking-[0.1em] text-danger">
+                  <AlertTriangle size={14} aria-hidden="true" /> Resolve conflicts
+                </span>
+              ) : pickedCount === games.length ? (
+                <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-1 text-xs font-black uppercase tracking-[0.1em] text-accent">
+                  <Check size={14} aria-hidden="true" /> Complete
+                </span>
+              ) : null}
+            </div>
+            {requiresGuess && !isLocked && (
+              <div className="grid grid-cols-2 gap-2 text-xs font-semibold sm:text-sm md:grid-cols-1">
+                <label className="block">
+                  Monday Night total points
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={300}
+                    value={mnfPoints}
+                    onChange={(event) => updateGuess('points', event.target.value)}
+                    className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 dark:border-night-line-strong dark:bg-night-page"
+                  />
+                </label>
+                <label className="block">
+                  Monday Night total offense (yards)
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={2000}
+                    value={mnfYards}
+                    onChange={(event) => updateGuess('yards', event.target.value)}
+                    className="mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 dark:border-night-line-strong dark:bg-night-page"
+                  />
+                </label>
+                <p className="col-span-2 text-xs text-ink-muted md:col-span-1 dark:text-night-muted">
+                  Tie-breaker only. Required to submit.
+                </p>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1.5" role="list" aria-label="Confidence values">
+              {confidenceValues.map((value) => {
+                const usedBy = confidenceUsageByValue.get(value) ?? []
+                const isConflict = usedBy.length > 1
+                return (
+                  <span
+                    key={value}
+                    role="listitem"
+                    aria-label={`Confidence ${value}${usedBy.length ? ' used' : ' available'}${isConflict ? ', conflict' : ''}`}
+                    className={`inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-0.5 rounded-md border px-1.5 text-xs font-bold ${isConflict ? 'border-danger bg-danger/10 text-danger' : usedBy.length ? 'border-slate-300 bg-surface-muted text-ink-muted line-through dark:border-night-line-strong dark:bg-night-page dark:text-night-faint' : 'border-accent/40 bg-accent/5 text-accent'}`}
+                  >
+                    {usedBy.length > 0 && <Check size={11} aria-hidden="true" />}
+                    {value}
+                  </span>
+                )
+              })}
+            </div>
+          </section>
+
+          {(!isLocked || saveMutation.isPending || (saved && hasConflicts) || submitError) && (
+            <div
+              data-testid="submit-bar"
+              className="sticky bottom-3 z-10 order-last flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-surface/95 p-3 shadow-lg shadow-primary/10 backdrop-blur md:static md:order-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none dark:border-night-line dark:bg-night-card/95 md:dark:bg-transparent"
+            >
+              {saveMutation.isPending && (
+                <p
+                  role="status"
+                  className="text-sm font-semibold text-ink-muted dark:text-night-muted"
+                >
+                  Saving…
+                </p>
+              )}
+              {saved && hasConflicts && (
+                <p role="status" className="text-sm font-semibold text-accent">
+                  Picks saved, but conflicts must be resolved before this week is complete.
+                </p>
+              )}
+              {submitError && (
+                <>
+                  <p role="alert" className="text-sm text-danger">
+                    {submitError}
+                  </p>
+                  {!isLocked && (
+                    <button
+                      type="button"
+                      disabled={saveMutation.isPending}
+                      onClick={() =>
+                        scheduleSave(
+                          { drafts: draftsRef.current, version: draftVersionRef.current },
+                          0,
+                        )
+                      }
+                      className="min-h-11 rounded-xl border border-current px-3 py-2 text-sm font-bold disabled:opacity-60"
                     >
-                      {game.awayTeam}
-                    </span>
-                    {game.awayRecord && (
-                      <span
-                        data-testid={`team-record-${game.id}-away`}
-                        className="text-xs font-semibold text-ink-muted dark:text-night-muted"
-                      >
-                        ({game.awayRecord})
-                      </span>
-                    )}
-                  </div>
+                      Retry save
+                    </button>
+                  )}
+                </>
+              )}
+              {!isLocked && (
+                <button
+                  type="button"
+                  onClick={handleSubmitPicks}
+                  disabled={!canSubmit}
+                  className="ml-auto min-h-11 rounded-xl bg-primary px-4 text-sm font-black text-white transition-colors disabled:cursor-not-allowed disabled:opacity-40 md:ml-0 md:w-full dark:bg-night-accent dark:text-white"
+                >
+                  {submitMutation.isPending
+                    ? 'Submitting…'
+                    : submission.submittedAt
+                      ? 'Resubmit picks'
+                      : 'Submit picks'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="min-w-0 space-y-3 md:col-start-1 md:row-start-1">
+          {confidenceConflicts.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger"
+            >
+              <p className="font-bold">Conflicting picks</p>
+              <p className="mt-1">
+                These picks will be voided unless fixed. They remain invalid until fixed because
+                each confidence value can be used only once.
+              </p>
+              <ul className="mt-2 list-disc space-y-1 pl-5">
+                {confidenceConflicts.map(([confidence, gameIds]) => (
+                  <li key={confidence}>
+                    <button
+                      type="button"
+                      className="text-left font-semibold underline decoration-danger/40 underline-offset-2 hover:decoration-danger"
+                      onClick={() => jumpToGame(gameIds[0])}
+                    >
+                      {confidence} point{confidence === 1 ? '' : 's'}:{' '}
+                      {gameIds
+                        .map((gameId) => {
+                          const game = games.find((candidate) => candidate.id === gameId)
+                          return game ? `${game.awayTeam} at ${game.homeTeam}` : gameId
+                        })
+                        .join(', ')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {games.map((game) => {
+            const draft = drafts[game.id] ?? { team: '', confidence: '' }
+            const selectedConfidence = Number(draft.confidence)
+            const isPicked = isCompleteDraft(game, draft, games.length)
+            const isConflicting = conflictingGameIds.has(game.id)
+            const isChoosing = !isLocked && openChooserId === game.id
+            const matchup = `${game.awayTeam} at ${game.homeTeam}`
+            const statusLabel = isConflicting
+              ? 'Conflict'
+              : isPicked
+                ? 'Picked'
+                : isLocked
+                  ? 'No pick'
+                  : 'Needs pick'
+            return (
+              <fieldset
+                key={game.id}
+                id={`game-${game.id}`}
+                data-testid={`pick-card-${game.id}`}
+                className={`min-w-0 scroll-mt-24 rounded-2xl border bg-surface p-3 shadow-sm transition-colors sm:px-4 dark:bg-night-card ${isConflicting ? 'border-danger bg-danger/5 dark:border-danger' : isChoosing ? 'border-accent dark:border-accent' : 'border-slate-200 dark:border-night-line'}`}
+              >
+                <legend className="sr-only">{matchup}</legend>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                  <span className="font-semibold text-ink-muted dark:text-night-muted">
+                    {formatKickoff(game.kickoff)}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-bold ${isConflicting ? 'bg-danger/10 text-danger' : isPicked ? 'bg-success/15 text-success dark:text-night-success' : 'bg-surface-muted text-ink-muted dark:bg-night-hover dark:text-night-muted'}`}
+                  >
+                    {isConflicting ? (
+                      <AlertTriangle size={12} aria-hidden="true" />
+                    ) : isPicked ? (
+                      <Check size={12} aria-hidden="true" />
+                    ) : null}
+                    {statusLabel}
+                  </span>
+                </div>
+                <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                  <MatchupTeam game={game} side="away" />
                   {game.status === 'final' ? (
-                    <div className="flex flex-col items-center">
+                    <div className="flex flex-col items-center leading-tight">
                       <span className="text-sm font-black text-primary dark:text-night-ink">
                         {game.awayScore ?? 0}–{game.homeScore ?? 0}
                       </span>
-                      <span className="text-xs font-bold uppercase tracking-[0.08em] text-ink-muted dark:text-night-muted">
+                      <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted dark:text-night-muted">
                         {game.isTie ? 'Final · Tie' : 'Final'}
                       </span>
                     </div>
                   ) : (
-                    <span className="text-sm font-semibold text-ink-muted dark:text-night-muted">
+                    <span className="text-xs font-semibold text-ink-muted dark:text-night-muted">
                       at
                     </span>
                   )}
-                  <div className="flex min-w-0 items-center gap-2">
-                    <TeamLogo code={game.homeTeam} decorative />
-                    <span
-                      data-testid={`team-name-${game.id}-home`}
-                      className={`truncate text-base font-bold ${game.status === 'final' && !game.isTie && game.winningTeam === game.homeTeam ? 'text-accent' : ''}`}
-                    >
-                      {game.homeTeam}
-                    </span>
-                    {game.homeRecord && (
-                      <span
-                        data-testid={`team-record-${game.id}-home`}
-                        className="text-xs font-semibold text-ink-muted dark:text-night-muted"
+                  <MatchupTeam game={game} side="home" />
+                </div>
+                <p className="mt-2 text-[11px] text-ink-muted dark:text-night-faint">
+                  {game.venueName ?? 'Venue unavailable'}
+                  {game.venueLocation && ` · ${game.venueLocation}`} · Line:{' '}
+                  {game.spreadTeam && game.spread !== null
+                    ? `${game.spreadTeam} ${formatSpread(game.spread)}`
+                    : 'Not available'}
+                </p>
+                {isLocked ? (
+                  <p className="mt-2.5 rounded-lg bg-surface-muted px-2.5 py-2 text-sm font-bold text-ink dark:bg-night-hover dark:text-night-ink-soft">
+                    {draft.team
+                      ? `Pick: ${teamNickname(draft.team)}${draft.confidence ? ` · Confidence ${draft.confidence}` : ''}`
+                      : 'No pick saved'}
+                  </p>
+                ) : (
+                  <>
+                    <div className="mt-2.5 grid grid-cols-3 gap-2">
+                      <div
+                        role="group"
+                        aria-label={`Winner for ${matchup}`}
+                        className="col-span-2 grid grid-cols-2 gap-2"
                       >
-                        ({game.homeRecord})
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-col gap-3 sm:items-end lg:flex-row lg:items-center lg:gap-6">
-                <div>
-                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted dark:text-night-muted">
-                    Pick a winner
-                  </p>
-                  <div
-                    className="flex flex-wrap gap-2"
-                    role="group"
-                    aria-label={`Winner for ${game.awayTeam} at ${game.homeTeam}`}
-                  >
-                    {[game.awayTeam, game.homeTeam].map((team) => {
-                      const isSelected = draft.team === team
-                      return (
-                        <button
-                          key={team}
-                          type="button"
-                          aria-pressed={isSelected}
-                          disabled={isLocked}
-                          onClick={() => updateDraft(game.id, { team: isSelected ? '' : team })}
-                          style={isSelected ? getTeamSelectionStyle(team) : undefined}
-                          className={`flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${isSelected ? 'ring-2 ring-current ring-offset-2 ring-offset-surface shadow-sm' : 'border-slate-300 bg-white text-ink hover:border-sky hover:bg-sky/10 dark:border-night-line-strong dark:bg-night-page dark:text-night-ink-soft dark:hover:border-night-accent'}`}
+                        {[game.awayTeam, game.homeTeam].map((team) => {
+                          const isSelected = draft.team === team
+                          return (
+                            <button
+                              key={team}
+                              id={`team-${game.id}-${team}`}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => chooseTeam(game.id, isSelected ? '' : team)}
+                              style={isSelected ? getTeamSelectionStyle(team) : undefined}
+                              className={`min-h-11 min-w-0 rounded-lg border px-2 py-1.5 text-sm font-bold leading-tight transition-colors duration-150 ${isSelected ? 'shadow-sm' : 'border-slate-300 bg-white text-ink hover:border-sky hover:bg-sky/10 dark:border-night-line-strong dark:bg-night-page dark:text-night-ink-soft dark:hover:border-night-accent'}`}
+                            >
+                              {teamNickname(team)}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <button
+                        id={`points-${game.id}`}
+                        type="button"
+                        aria-expanded={isChoosing}
+                        aria-controls={`confidence-${game.id}`}
+                        onClick={() => setOpenChooserId(isChoosing ? null : game.id)}
+                        className={`min-h-11 min-w-0 rounded-lg border px-2 py-1.5 text-sm font-bold leading-tight transition-colors duration-150 ${isChoosing ? 'border-accent bg-accent/10 text-accent' : draft.confidence ? 'border-gold bg-gold/10 text-ink dark:text-night-ink' : 'border-slate-300 bg-white text-ink hover:border-gold hover:bg-gold/10 dark:border-night-line-strong dark:bg-night-page dark:text-night-ink-soft'}`}
+                      >
+                        {draft.confidence
+                          ? `${draft.confidence} point${draft.confidence === '1' ? '' : 's'}`
+                          : 'Points'}
+                      </button>
+                    </div>
+                    <div
+                      id={`confidence-${game.id}`}
+                      inert={!isChoosing}
+                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${isChoosing ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+                    >
+                      <div className="min-h-0 overflow-hidden">
+                        <div
+                          role="group"
+                          aria-label={`Confidence for ${matchup}`}
+                          className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1.5 p-0.5 pt-2"
                         >
-                          <TeamLogo code={team} size="sm" decorative />
-                          {team}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-                <div>
-                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted dark:text-night-muted">
-                    Confidence
-                  </p>
-                  <div
-                    className="grid grid-cols-4 gap-1.5"
-                    role="group"
-                    aria-label={`Confidence for ${game.awayTeam} at ${game.homeTeam}`}
-                  >
-                    {confidenceValues.map((value) => {
-                      const isSelected = selectedConfidence === value
-                      const isUsedElsewhere =
-                        confidenceUsageByValue.get(value)?.some((gameId) => gameId !== game.id) ??
-                        false
-                      return (
-                        <button
-                          key={value}
-                          type="button"
-                          aria-pressed={isSelected}
-                          disabled={isLocked}
-                          aria-label={`${value}${isUsedElsewhere ? ' already used' : ''}`}
-                          title={
-                            isUsedElsewhere ? 'This confidence value is already used.' : undefined
-                          }
-                          onClick={() =>
-                            updateDraft(game.id, {
-                              confidence: isSelected ? '' : String(value),
-                            })
-                          }
-                          className={`flex h-11 w-11 items-center justify-center rounded-xl border text-sm font-bold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${isSelected ? 'border-gold bg-gold text-white shadow-sm' : isUsedElsewhere ? 'border-gold/60 bg-gold/10 text-gold hover:bg-gold/20' : 'border-slate-300 bg-white text-ink hover:border-gold hover:bg-gold/10 dark:border-night-line-strong dark:bg-night-page dark:text-night-ink-soft'}`}
-                        >
-                          {value}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </fieldset>
-        )
-      })}
-
-      {(!isLocked || saveMutation.isPending || (saved && hasConflicts) || submitError) && (
-        <div
-          data-testid="submit-bar"
-          className="sticky bottom-3 z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-surface/95 p-3 shadow-lg shadow-primary/10 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none sm:backdrop-blur-none dark:border-night-line dark:bg-night-card/95 sm:dark:bg-transparent"
-        >
-          {saveMutation.isPending && (
-            <p role="status" className="text-sm font-semibold text-ink-muted dark:text-night-muted">
-              Saving…
-            </p>
-          )}
-          {saved && hasConflicts && (
-            <p role="status" className="text-sm font-semibold text-accent">
-              Picks saved, but conflicts must be resolved before this week is complete.
-            </p>
-          )}
-          {submitError && (
-            <>
-              <p role="alert" className="text-sm text-danger">
-                {submitError}
-              </p>
-              {!isLocked && (
-                <button
-                  type="button"
-                  disabled={saveMutation.isPending}
-                  onClick={() =>
-                    scheduleSave({ drafts: draftsRef.current, version: draftVersionRef.current }, 0)
-                  }
-                  className="min-h-11 rounded-xl border border-current px-3 py-2 text-sm font-bold disabled:opacity-60"
-                >
-                  Retry save
-                </button>
-              )}
-            </>
-          )}
-          {!isLocked && (
-            <button
-              type="button"
-              onClick={handleSubmitPicks}
-              disabled={!canSubmit}
-              className="rounded-xl bg-primary px-3 py-1.5 text-xs font-black text-white transition-colors disabled:cursor-not-allowed disabled:opacity-40 dark:bg-night-accent dark:text-white sm:px-4 sm:py-2 sm:text-sm"
-            >
-              {submitMutation.isPending
-                ? 'Submitting…'
-                : submission.submittedAt
-                  ? 'Resubmit picks'
-                  : 'Submit picks'}
-            </button>
-          )}
+                          {confidenceValues.map((value) => {
+                            const isSelected = selectedConfidence === value
+                            const isUsedElsewhere =
+                              confidenceUsageByValue
+                                .get(value)
+                                ?.some((gameId) => gameId !== game.id) ?? false
+                            return (
+                              <button
+                                key={value}
+                                type="button"
+                                aria-pressed={isSelected}
+                                aria-label={`${value}${isUsedElsewhere ? ' already used' : ''}`}
+                                title={
+                                  isUsedElsewhere
+                                    ? 'This confidence value is already used.'
+                                    : undefined
+                                }
+                                onClick={() =>
+                                  chooseConfidence(game.id, isSelected ? '' : String(value))
+                                }
+                                className={`h-11 w-full rounded-lg border text-sm font-bold transition-colors duration-150 ${isSelected ? 'border-gold bg-gold text-white shadow-sm' : isUsedElsewhere ? 'border-gold/60 bg-gold/10 text-gold hover:bg-gold/20' : 'border-slate-300 bg-white text-ink hover:border-gold hover:bg-gold/10 dark:border-night-line-strong dark:bg-night-page dark:text-night-ink-soft'}`}
+                              >
+                                {value}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </fieldset>
+            )
+          })}
         </div>
-      )}
+      </div>
 
       {submitPicksError && (
         <p role="alert" className="text-sm text-danger">
@@ -731,6 +775,53 @@ function GamesForm({
       )}
     </form>
   )
+}
+
+// The approved compact cards name each club ("Bills"), not the full "Buffalo Bills".
+function teamNickname(code: string): string {
+  return getTeamName(code).split(' ').at(-1) ?? code
+}
+
+function MatchupTeam({ game, side }: { game: NflGame; side: 'away' | 'home' }) {
+  const team = side === 'away' ? game.awayTeam : game.homeTeam
+  const record = side === 'away' ? game.awayRecord : game.homeRecord
+  const isWinner = game.status === 'final' && !game.isTie && game.winningTeam === team
+  return (
+    <div
+      className={`flex min-w-0 items-center gap-1.5 ${side === 'home' ? 'justify-end text-right' : ''}`}
+    >
+      <TeamLogo code={team} size="sm" decorative />
+      <div className="min-w-0">
+        <span
+          data-testid={`team-name-${game.id}-${side}`}
+          className={`block text-sm font-bold [overflow-wrap:anywhere] ${isWinner ? 'text-accent' : 'text-ink dark:text-night-ink'}`}
+        >
+          {teamNickname(team)}
+        </span>
+        {record && (
+          <span
+            data-testid={`team-record-${game.id}-${side}`}
+            className="text-[11px] font-semibold text-ink-muted dark:text-night-muted"
+          >
+            ({record})
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function focusPointsButton(gameId: string) {
+  document.getElementById(`points-${gameId}`)?.focus({ preventScroll: true })
+}
+
+// Lives in PicksPage so the open chooser and the focused control survive GamesForm remounting
+// after a save.
+interface ChooserState {
+  openChooserId: string | null
+  setOpenChooserId: (gameId: string | null) => void
+  /** id of the last focused control in the form */
+  focusedIdRef: RefObject<string | null>
 }
 
 function PicksScrollPane({ children }: { children: ReactNode }) {
@@ -753,6 +844,8 @@ function NoPicksOpenYet() {
 }
 
 export function PicksPage() {
+  const [openChooserId, setOpenChooserId] = useState<string | null>(null)
+  const focusedIdRef = useRef<string | null>(null)
   const {
     data: picksCard,
     isPending,
@@ -807,6 +900,7 @@ export function PicksPage() {
         games={games}
         picks={picks}
         submission={submission}
+        chooser={{ openChooserId, setOpenChooserId, focusedIdRef }}
       />
     </PicksScrollPane>
   )

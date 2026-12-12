@@ -88,17 +88,107 @@ function renderPage() {
   )
 }
 
+// Opens a card's Points chooser and picks a value, the way a member does.
+async function chooseConfidence(
+  user: ReturnType<typeof userEvent.setup>,
+  gameId: string,
+  value: number,
+) {
+  const card = screen.getByTestId(`pick-card-${gameId}`)
+  await user.click(within(card).getByRole('button', { expanded: false }))
+  const chooser = within(card).getByRole('group', { name: /^Confidence for/ })
+  await user.click(
+    within(chooser).getByRole('button', { name: new RegExp(`^${value}( already used)?$`) }),
+  )
+}
+
 describe('PicksPage', () => {
-  it('uses team colors on the selected winner and selection label', async () => {
+  it('uses team colors on the selected winner and marks the card picked once points are set', async () => {
+    const user = userEvent.setup()
     renderPage()
-    const button = await screen.findByRole('button', { name: 'KC' })
-    await userEvent.setup().click(button)
+    const button = await screen.findByRole('button', { name: 'Chiefs' })
+    await user.click(button)
     expect(button).toHaveAttribute('aria-pressed', 'true')
     expect(button).toHaveStyle({ backgroundColor: '#e31837', color: '#ffffff' })
-    expect(screen.getByText('KC selected')).toHaveStyle({
-      backgroundColor: '#e31837',
-      color: '#ffffff',
+    const card = screen.getByTestId('pick-card-game-1')
+    expect(within(card).getByText('Needs pick')).toBeInTheDocument()
+
+    await chooseConfidence(user, 'game-1', 2)
+    expect(within(card).getByText('Picked')).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '2 points' })).toBeInTheDocument()
+  })
+
+  it('opens one confidence chooser at a time and closes it after a choice', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const firstCard = await screen.findByTestId('pick-card-game-1')
+    const firstPoints = within(firstCard).getByRole('button', { name: 'Points' })
+    const secondPoints = within(screen.getByTestId('pick-card-game-2')).getByRole('button', {
+      name: 'Points',
     })
+    expect(firstPoints).toHaveAttribute('aria-expanded', 'false')
+    expect(document.getElementById('confidence-game-1')).toHaveAttribute('inert')
+
+    await user.click(firstPoints)
+    expect(firstPoints).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById('confidence-game-1')).not.toHaveAttribute('inert')
+
+    await user.click(secondPoints)
+    expect(firstPoints).toHaveAttribute('aria-expanded', 'false')
+    expect(secondPoints).toHaveAttribute('aria-expanded', 'true')
+
+    // Picking a team on another card closes the open chooser.
+    await user.click(screen.getByRole('button', { name: 'Bills' }))
+    expect(secondPoints).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(secondPoints)
+    const chooser = screen.getByRole('group', { name: 'Confidence for GB at CHI' })
+    await user.click(within(chooser).getByRole('button', { name: '2' }))
+    expect(secondPoints).toHaveAttribute('aria-expanded', 'false')
+    expect(secondPoints).toHaveTextContent('2 points')
+    expect(secondPoints).toHaveFocus()
+  })
+
+  it('keeps the open chooser and focus when a saved pick remounts the form', async () => {
+    const user = userEvent.setup()
+    const savedPick = {
+      id: 'pick-1',
+      gameId: 'game-1',
+      team: 'KC',
+      confidence: 2,
+      submittedAt: '2026-08-24T12:00:00Z',
+    }
+    mockedFetchCurrentPicksCard
+      .mockResolvedValueOnce({ week, games, picks: [], submission: { submittedAt: null } })
+      .mockResolvedValue({ week, games, picks: [savedPick], submission: { submittedAt: null } })
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
+    await chooseConfidence(user, 'game-1', 2)
+    const oldFirstPoints = document.getElementById('points-game-1')
+    await user.click(
+      within(screen.getByTestId('pick-card-game-2')).getByRole('button', { name: 'Points' }),
+    )
+    // Move focus away the way the remount does, then let the save and refetch land.
+    ;(document.activeElement as HTMLElement).blur()
+    await waitFor(() => expect(document.getElementById('points-game-1')).not.toBe(oldFirstPoints))
+
+    expect(document.getElementById('points-game-2')).toHaveAttribute('aria-expanded', 'true')
+    expect(document.getElementById('points-game-2')).toHaveFocus()
+  })
+
+  it('opens the first conflicting game from the conflict list', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByRole('button', { name: 'Bills' }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-1', 1)
+    await chooseConfidence(user, 'game-2', 1)
+
+    await user.click(await screen.findByRole('button', { name: /1 point: BUF at KC, GB at CHI/ }))
+    const firstPoints = document.getElementById('points-game-1')
+    expect(firstPoints).toHaveAttribute('aria-expanded', 'true')
+    expect(firstPoints).toHaveFocus()
   })
   beforeEach(() => {
     vi.clearAllMocks()
@@ -118,18 +208,18 @@ describe('PicksPage', () => {
     const user = userEvent.setup()
     renderPage()
 
-    expect(await screen.findByRole('button', { name: 'BUF' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Bills' })).toBeInTheDocument()
     expect(screen.getByTestId('picks-scroll-pane')).toHaveClass('pb-4', 'sm:pb-0')
-    expect(screen.getByRole('button', { name: 'GB' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Packers' })).toBeInTheDocument()
     expect(screen.getByText(/Highmark Stadium/)).toBeInTheDocument()
     expect(screen.getByText(/Line: KC -3.5/)).toBeInTheDocument()
     expect(screen.getByTestId('team-record-game-1-away')).toHaveTextContent('(1-2)')
     expect(screen.getByTestId('team-record-game-1-home')).toHaveTextContent('(2-1)')
 
-    await user.click(screen.getByRole('button', { name: 'KC' }))
-    await user.click(screen.getByRole('button', { name: 'GB' }))
-    await user.click(screen.getAllByRole('button', { name: '2' })[0])
-    await user.click(screen.getAllByRole('button', { name: '1' })[1])
+    await user.click(screen.getByRole('button', { name: 'Chiefs' }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-1', 2)
+    await chooseConfidence(user, 'game-2', 1)
 
     await waitFor(() => expect(mockedSavePicks).toHaveBeenCalledTimes(1), { timeout: 3000 })
     expect(mockedSavePicks.mock.calls[0][0]).toEqual({
@@ -157,10 +247,10 @@ describe('PicksPage', () => {
     renderPage()
 
     const submitButton = await screen.findByRole('button', { name: 'Submit picks' })
-    await user.click(screen.getByRole('button', { name: 'KC' }))
-    await user.click(screen.getByRole('button', { name: 'GB' }))
-    await user.click(screen.getAllByRole('button', { name: '2' })[0])
-    await user.click(screen.getAllByRole('button', { name: '1' })[1])
+    await user.click(screen.getByRole('button', { name: 'Chiefs' }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-1', 2)
+    await chooseConfidence(user, 'game-2', 1)
     await waitFor(() => expect(mockedSavePicks).toHaveBeenCalled())
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(submitButton).toBeDisabled()
@@ -206,10 +296,10 @@ describe('PicksPage', () => {
     expect(submitButton).toBeDisabled()
     expect(screen.getByText('Not yet submitted')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'KC' }))
-    await user.click(screen.getByRole('button', { name: 'GB' }))
-    await user.click(screen.getAllByRole('button', { name: '2' })[0])
-    await user.click(screen.getAllByRole('button', { name: '1' })[1])
+    await user.click(screen.getByRole('button', { name: 'Chiefs' }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-1', 2)
+    await chooseConfidence(user, 'game-2', 1)
 
     await waitFor(() => expect(submitButton).not.toBeDisabled())
     await user.click(submitButton)
@@ -226,11 +316,11 @@ describe('PicksPage', () => {
     )
     renderPage()
 
-    await screen.findByRole('button', { name: 'BUF' })
-    await user.click(screen.getByRole('button', { name: 'KC' }))
-    await user.click(screen.getByRole('button', { name: 'GB' }))
-    await user.click(screen.getAllByRole('button', { name: '2' })[0])
-    await user.click(screen.getAllByRole('button', { name: '1' })[1])
+    await screen.findByRole('button', { name: 'Bills' })
+    await user.click(screen.getByRole('button', { name: 'Chiefs' }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-1', 2)
+    await chooseConfidence(user, 'game-2', 1)
 
     const submitButton = await screen.findByRole('button', { name: 'Submit picks' })
     await waitFor(() => expect(submitButton).not.toBeDisabled())
@@ -248,10 +338,10 @@ describe('PicksPage', () => {
       }),
     )
     renderPage()
-    await user.click(await screen.findByRole('button', { name: 'KC' }))
-    await user.click(screen.getByRole('button', { name: 'GB' }))
-    await user.click(screen.getAllByRole('button', { name: '2' })[0])
-    await user.click(screen.getAllByRole('button', { name: '1' })[1])
+    await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-1', 2)
+    await chooseConfidence(user, 'game-2', 1)
     const submit = screen.getByRole('button', { name: 'Submit picks' })
     expect(submit).toBeDisabled()
     await waitFor(() => expect(mockedSavePicks).toHaveBeenCalledTimes(1))
@@ -267,10 +357,10 @@ describe('PicksPage', () => {
     const user = userEvent.setup()
     mockedSavePicks.mockRejectedValueOnce(new Error('network down')).mockResolvedValue([])
     renderPage()
-    await user.click(await screen.findByRole('button', { name: 'KC' }))
-    await user.click(screen.getByRole('button', { name: 'GB' }))
-    await user.click(screen.getAllByRole('button', { name: '2' })[0])
-    await user.click(screen.getAllByRole('button', { name: '1' })[1])
+    await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-1', 2)
+    await chooseConfidence(user, 'game-2', 1)
     const submit = screen.getByRole('button', { name: 'Submit picks' })
     await screen.findByText("Could not save this week's picks.")
     expect(submit).toBeDisabled()
@@ -294,13 +384,36 @@ describe('PicksPage', () => {
     expect(await screen.findByText('Picks locked')).toBeInTheDocument()
     expect(screen.getByText(/This week's picks are read-only/)).toBeInTheDocument()
     expect(await screen.findByText(/Last refreshed Sun, Sep 27, 4:12 PM CDT/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'BUF' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'KC' })).toBeDisabled()
-    expect(screen.getAllByRole('button', { name: '1' })[0]).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Bills' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Points' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: /^Confidence for/ })).not.toBeInTheDocument()
+    expect(screen.getAllByText('No pick saved')).toHaveLength(2)
+    expect(within(screen.getByTestId('pick-card-game-1')).getByText('No pick')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /submit picks/i })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'KC' }))
+    await user.click(screen.getByText('Week 1 picks'))
     expect(mockedSavePicks).not.toHaveBeenCalled()
+  })
+
+  it('shows a locked pick as read-only text', async () => {
+    mockedFetchCurrentPicksCard.mockResolvedValueOnce({
+      week: { ...week, isLocked: true },
+      games,
+      picks: [
+        {
+          id: 'pick-1',
+          gameId: 'game-1',
+          team: 'KC',
+          confidence: 2,
+          submittedAt: '2026-08-24T12:00:00Z',
+        },
+      ],
+      submission: { submittedAt: null },
+    })
+    renderPage()
+
+    expect(await screen.findByText('Pick: Chiefs · Confidence 2')).toBeInTheDocument()
+    expect(within(screen.getByTestId('pick-card-game-1')).getByText('Picked')).toBeInTheDocument()
   })
 
   it('voids incomplete and conflicting drafts while keeping the save flow live', async () => {
@@ -308,8 +421,8 @@ describe('PicksPage', () => {
     renderPage()
 
     await screen.findByRole('heading', { name: /Week 1 picks/i })
-    await user.click(screen.getByRole('button', { name: 'BUF' }))
-    await user.click(screen.getAllByRole('button', { name: '1' })[0])
+    await user.click(screen.getByRole('button', { name: 'Bills' }))
+    await chooseConfidence(user, 'game-1', 1)
 
     await waitFor(() => expect(mockedSavePicks).toHaveBeenCalledTimes(1), { timeout: 3000 })
     expect(mockedSavePicks.mock.calls[0][0]).toEqual({
@@ -324,11 +437,8 @@ describe('PicksPage', () => {
       screen.queryByText(/incomplete or conflicting picks were voided/i),
     ).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'GB' }))
-    const secondConfidenceGroup = screen.getByRole('group', {
-      name: 'Confidence for GB at CHI',
-    })
-    await user.click(within(secondConfidenceGroup).getByRole('button', { name: /1/ }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-2', 1)
 
     expect(await screen.findByText('Conflicting picks')).toBeInTheDocument()
     expect(screen.getByText(/1 point: BUF at KC, GB at CHI/)).toBeInTheDocument()
@@ -348,7 +458,7 @@ describe('PicksPage', () => {
     })
   })
 
-  it('renders confidence values in a 4x4 grid and toggles picks off', async () => {
+  it('toggles a hydrated pick off from the chooser', async () => {
     const user = userEvent.setup()
     mockedFetchCurrentPicksCard.mockResolvedValueOnce({
       week,
@@ -373,22 +483,23 @@ describe('PicksPage', () => {
     })
     renderPage()
 
-    const confidenceGroup = await screen.findByRole('group', {
-      name: 'Confidence for BUF at KC',
+    const winner = await screen.findByRole('button', { name: 'Bills' })
+    const points = within(screen.getByTestId('pick-card-game-1')).getByRole('button', {
+      name: '2 points',
     })
-    expect(confidenceGroup).toHaveClass('grid', 'grid-cols-4')
-
-    const winner = screen.getByRole('button', { name: 'BUF' })
-    const confidence = screen.getAllByRole('button', { name: '2' })[0]
+    const confidenceGroup = screen.getByRole('group', { name: 'Confidence for BUF at KC' })
+    const confidence = within(confidenceGroup).getByRole('button', { name: '2' })
     expect(winner).toHaveAttribute('aria-pressed', 'true')
     expect(winner).toHaveStyle({ backgroundColor: '#00338d', color: '#ffffff' })
     expect(confidence).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(winner)
+    await user.click(points)
     await user.click(confidence)
 
     expect(winner).toHaveAttribute('aria-pressed', 'false')
     expect(confidence).toHaveAttribute('aria-pressed', 'false')
+    expect(points).toHaveTextContent('Points')
     await waitFor(() => expect(mockedSavePicks).toHaveBeenCalledTimes(1), { timeout: 3000 })
     expect(mockedSavePicks.mock.calls[0][0]).toEqual({
       week: 1,
@@ -405,10 +516,10 @@ describe('PicksPage', () => {
     renderPage()
 
     await screen.findByRole('heading', { name: /Week 1 picks/i })
-    await user.click(screen.getByRole('button', { name: 'KC' }))
-    await user.click(screen.getByRole('button', { name: 'GB' }))
-    await user.click(screen.getAllByRole('button', { name: '2' })[0])
-    await user.click(screen.getAllByRole('button', { name: '1' })[1])
+    await user.click(screen.getByRole('button', { name: 'Chiefs' }))
+    await user.click(screen.getByRole('button', { name: 'Packers' }))
+    await chooseConfidence(user, 'game-1', 2)
+    await chooseConfidence(user, 'game-2', 1)
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent('Picks are no longer editable.'),
@@ -434,11 +545,16 @@ describe('PicksPage', () => {
     mockedFetchCurrentPicksCard.mockResolvedValueOnce(picksCard)
     renderPage()
 
-    expect(await screen.findByRole('button', { name: 'BUF' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'Bills' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    expect(screen.getAllByRole('button', { name: '2' })[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '2 points' })).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('group', { name: 'Confidence for BUF at KC' })).getByRole('button', {
+        name: '2',
+      }),
+    ).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('displays team logos for both teams in each game', async () => {
