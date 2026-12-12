@@ -22,6 +22,8 @@ vi.mock('@/api/nfl', () => ({
   fetchAllPicksForWeek: vi.fn(),
   fetchStartedWeeks: vi.fn(),
   fetchCurrentWeek: vi.fn(),
+  fetchWeekGames: vi.fn().mockResolvedValue([]),
+  fetchPickHistory: vi.fn().mockResolvedValue({ season: 2026, weeks: [] }),
 }))
 
 const mockedFetchWeeklyLeaderboard = vi.mocked(fetchWeeklyLeaderboard)

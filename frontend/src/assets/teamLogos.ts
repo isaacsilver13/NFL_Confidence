@@ -97,6 +97,11 @@ export function getTeamName(espnCode: string): string {
   return config?.name ?? espnCode.toUpperCase()
 }
 
+/** Team nickname ("Bears" for CHI), or the code if unknown. */
+export function getTeamNickname(espnCode: string): string {
+  return getTeamName(espnCode).split(' ').at(-1) ?? espnCode
+}
+
 /**
  * Get all team codes (useful for validation or iteration).
  */

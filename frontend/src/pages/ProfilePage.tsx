@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ApiError } from '@/api/client'
 import { fetchCompletedWeeks, fetchPickHistory } from '@/api/nfl'
+import { WeekRecap } from '@/components/nfl/WeekRecap'
 import type { HistoricalPick, HistoricalWeek, PickOutcome } from '@/types/nfl'
 
 const OUTCOME_LABELS: Record<PickOutcome, string> = {
@@ -521,6 +522,7 @@ export function ProfilePage() {
               Week {selectedWeek.weekNumber}
             </h2>
           </div>
+          <WeekRecap key={selectedWeek.weekNumber} picks={selectedWeek.picks} />
           <HistoryTable picks={selectedWeek.picks} />
         </section>
       )}

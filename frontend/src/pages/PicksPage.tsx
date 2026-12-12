@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
 import { savePicks, submitPicks } from '@/api/nfl'
 import { fetchCurrentPicksCard } from '@/api/session'
-import { getTeamName } from '@/assets/teamLogos'
+import { getTeamNickname } from '@/assets/teamLogos'
 import { LastRefreshed } from '@/components/nfl/LastRefreshed'
 import { TeamLogo } from '@/components/nfl/TeamLogo'
 import { getTeamSelectionStyle } from '@/components/nfl/teamPalette'
@@ -683,7 +683,7 @@ function GamesForm({
                 {isLocked ? (
                   <p className="mt-2.5 rounded-lg bg-surface-muted px-2.5 py-2 text-sm font-bold text-ink dark:bg-night-hover dark:text-night-ink-soft">
                     {draft.team
-                      ? `Pick: ${teamNickname(draft.team)}${draft.confidence ? ` · Confidence ${draft.confidence}` : ''}`
+                      ? `Pick: ${getTeamNickname(draft.team)}${draft.confidence ? ` · Confidence ${draft.confidence}` : ''}`
                       : 'No pick saved'}
                   </p>
                 ) : (
@@ -706,7 +706,7 @@ function GamesForm({
                               style={isSelected ? getTeamSelectionStyle(team) : undefined}
                               className={`min-h-11 min-w-0 rounded-lg border px-2 py-1.5 text-sm font-bold leading-tight transition-colors duration-150 ${isSelected ? 'shadow-sm' : 'border-slate-300 bg-white text-ink hover:border-sky hover:bg-sky/10 dark:border-night-line-strong dark:bg-night-page dark:text-night-ink-soft dark:hover:border-night-accent'}`}
                             >
-                              {teamNickname(team)}
+                              {getTeamNickname(team)}
                             </button>
                           )
                         })}
@@ -781,11 +781,6 @@ function GamesForm({
   )
 }
 
-// The approved compact cards name each club ("Bills"), not the full "Buffalo Bills".
-function teamNickname(code: string): string {
-  return getTeamName(code).split(' ').at(-1) ?? code
-}
-
 function MatchupTeam({ game, side }: { game: NflGame; side: 'away' | 'home' }) {
   const team = side === 'away' ? game.awayTeam : game.homeTeam
   const record = side === 'away' ? game.awayRecord : game.homeRecord
@@ -800,7 +795,7 @@ function MatchupTeam({ game, side }: { game: NflGame; side: 'away' | 'home' }) {
           data-testid={`team-name-${game.id}-${side}`}
           className={`block text-sm font-bold [overflow-wrap:anywhere] ${isWinner ? 'text-accent' : 'text-ink dark:text-night-ink'}`}
         >
-          {teamNickname(team)}
+          {getTeamNickname(team)}
         </span>
         {record && (
           <span

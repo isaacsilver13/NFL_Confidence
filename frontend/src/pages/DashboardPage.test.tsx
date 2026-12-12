@@ -50,6 +50,7 @@ vi.mock('@/api/session', () => ({
 vi.mock('@/api/nfl', () => ({
   fetchStartedWeeks: vi.fn(),
   fetchPickHistory: vi.fn(),
+  fetchWeekGames: vi.fn().mockResolvedValue([]),
 }))
 
 vi.mock('@/api/leaderboard', () => ({
