@@ -481,6 +481,7 @@ function GamesForm({
                     type="number"
                     inputMode="numeric"
                     min={0}
+                    id="mnf-points"
                     max={300}
                     value={mnfPoints}
                     onChange={(event) => updateGuess('points', event.target.value)}
@@ -493,6 +494,7 @@ function GamesForm({
                     type="number"
                     inputMode="numeric"
                     min={0}
+                    id="mnf-yards"
                     max={2000}
                     value={mnfYards}
                     onChange={(event) => updateGuess('yards', event.target.value)}
@@ -625,9 +627,11 @@ function GamesForm({
               ? 'Conflict'
               : isPicked
                 ? 'Picked'
-                : isLocked
-                  ? 'No pick'
-                  : 'Needs pick'
+                : !isLocked
+                  ? 'Needs pick'
+                  : draft.team
+                    ? 'Incomplete'
+                    : 'No pick'
             return (
               <fieldset
                 key={game.id}

@@ -414,6 +414,7 @@ describe('PicksPage', () => {
 
     expect(await screen.findByText('Pick: Chiefs · Confidence 2')).toBeInTheDocument()
     expect(within(screen.getByTestId('pick-card-game-1')).getByText('Picked')).toBeInTheDocument()
+    expect(within(screen.getByTestId('pick-card-game-2')).getByText('No pick')).toBeInTheDocument()
   })
 
   it('voids incomplete and conflicting drafts while keeping the save flow live', async () => {
