@@ -326,18 +326,20 @@ function WeeklyStatus() {
                         <SubmissionBadge submission={submission} />
                       </td>
                       <td className="px-2 py-3 sm:px-3">
-                        <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
-                          <input
-                            type="checkbox"
-                            checked={payment.isPaid}
-                            disabled={actionUserId === payment.userId || isVoiding}
-                            onChange={(event) =>
-                              void handlePaymentChange(payment.userId, event.target.checked)
-                            }
-                            className="h-4 w-4 accent-accent"
-                          />
-                          <span className="sr-only">Paid</span>
-                        </label>
+                        <button
+                          type="button"
+                          aria-pressed={payment.isPaid}
+                          aria-label={`Paid status for ${payment.displayName}`}
+                          disabled={actionUserId === payment.userId || isVoiding}
+                          onClick={() => void handlePaymentChange(payment.userId, !payment.isPaid)}
+                          className={`min-h-11 min-w-20 rounded-xl border px-3 text-sm font-bold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${
+                            payment.isPaid
+                              ? 'border-success/40 bg-success-bg text-success dark:bg-success/15'
+                              : 'border-accent/40 bg-accent-muted text-accent dark:bg-accent/15'
+                          }`}
+                        >
+                          {payment.isPaid ? 'Paid' : 'Unpaid'}
+                        </button>
                       </td>
                     </tr>
                   )

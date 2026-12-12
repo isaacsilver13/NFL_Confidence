@@ -253,14 +253,34 @@ describe('LeagueSettingsPage', () => {
     renderPage()
 
     await user.click(await screen.findByRole('button', { name: /^Weekly status/ }))
-    const paymentCheckboxes = await screen.findAllByRole('checkbox', { name: 'Paid' })
-    await user.click(paymentCheckboxes[1])
+    const paidToggles = await screen.findAllByRole('button', { name: /^Paid status for / })
+    expect(paidToggles[1]).toHaveAttribute('aria-pressed', 'false')
+    expect(paidToggles[1]).toHaveTextContent('Unpaid')
+    await user.click(paidToggles[1])
 
     await waitFor(() => expect(mockedUpdateMemberPayment).toHaveBeenCalledWith('member-1', 1, true))
     await user.click(screen.getByRole('button', { name: 'Void unpaid picks' }))
     await user.click(screen.getByRole('button', { name: 'Void picks' }))
 
     await waitFor(() => expect(mockedVoidUnpaidPicks).toHaveBeenCalledWith(1))
+  })
+
+  it('marks a paid member unpaid from the same toggle', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: /^Weekly status/ }))
+    const paidToggles = await screen.findAllByRole('button', { name: /^Paid status for / })
+    expect(paidToggles[0]).toHaveTextContent('Paid')
+    await user.click(paidToggles[0])
+
+    await waitFor(() =>
+      expect(mockedUpdateMemberPayment).toHaveBeenCalledWith(
+        paymentStatuses.members[0].userId,
+        1,
+        false,
+      ),
+    )
   })
 
   it('shows paid and submitted state for every member in one table', async () => {
@@ -271,10 +291,16 @@ describe('LeagueSettingsPage', () => {
     expect(screen.getAllByRole('table')).toHaveLength(1)
     const ownerRow = within(table).getByRole('row', { name: /Commissioner/ })
     expect(within(ownerRow).getByText(/Submitted Sep 5/)).toBeInTheDocument()
-    expect(within(ownerRow).getByRole('checkbox', { name: 'Paid' })).toBeChecked()
+    expect(within(ownerRow).getByRole('button', { name: /^Paid status for / })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     const memberRow = within(table).getByRole('row', { name: /member@example.com/ })
     expect(within(memberRow).getByText('Not submitted')).toBeInTheDocument()
-    expect(within(memberRow).getByRole('checkbox', { name: 'Paid' })).not.toBeChecked()
+    expect(within(memberRow).getByRole('button', { name: /^Paid status for / })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   })
 
   it('marks a complete autosaved card that was never formally submitted', async () => {
