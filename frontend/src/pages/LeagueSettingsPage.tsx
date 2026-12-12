@@ -329,7 +329,8 @@ function WeeklyStatus() {
                         <button
                           type="button"
                           aria-pressed={payment.isPaid}
-                          aria-label={`Paid status for ${payment.displayName}`}
+                          // Starts with the visible word so voice control can say "click Unpaid".
+                          aria-label={`${payment.isPaid ? 'Paid' : 'Unpaid'} status for ${payment.displayName}`}
                           disabled={actionUserId === payment.userId || isVoiding}
                           onClick={() => void handlePaymentChange(payment.userId, !payment.isPaid)}
                           className={`min-h-11 min-w-20 rounded-xl border px-3 text-sm font-bold transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${

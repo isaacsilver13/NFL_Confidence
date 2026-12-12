@@ -253,7 +253,7 @@ describe('LeagueSettingsPage', () => {
     renderPage()
 
     await user.click(await screen.findByRole('button', { name: /^Weekly status/ }))
-    const paidToggles = await screen.findAllByRole('button', { name: /^Paid status for / })
+    const paidToggles = await screen.findAllByRole('button', { name: /^(Paid|Unpaid) status for / })
     expect(paidToggles[1]).toHaveAttribute('aria-pressed', 'false')
     expect(paidToggles[1]).toHaveTextContent('Unpaid')
     await user.click(paidToggles[1])
@@ -270,7 +270,7 @@ describe('LeagueSettingsPage', () => {
     renderPage()
 
     await user.click(await screen.findByRole('button', { name: /^Weekly status/ }))
-    const paidToggles = await screen.findAllByRole('button', { name: /^Paid status for / })
+    const paidToggles = await screen.findAllByRole('button', { name: /^(Paid|Unpaid) status for / })
     expect(paidToggles[0]).toHaveTextContent('Paid')
     await user.click(paidToggles[0])
 
@@ -291,16 +291,14 @@ describe('LeagueSettingsPage', () => {
     expect(screen.getAllByRole('table')).toHaveLength(1)
     const ownerRow = within(table).getByRole('row', { name: /Commissioner/ })
     expect(within(ownerRow).getByText(/Submitted Sep 5/)).toBeInTheDocument()
-    expect(within(ownerRow).getByRole('button', { name: /^Paid status for / })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    expect(
+      within(ownerRow).getByRole('button', { name: /^(Paid|Unpaid) status for / }),
+    ).toHaveAttribute('aria-pressed', 'true')
     const memberRow = within(table).getByRole('row', { name: /member@example.com/ })
     expect(within(memberRow).getByText('Not submitted')).toBeInTheDocument()
-    expect(within(memberRow).getByRole('button', { name: /^Paid status for / })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
+    expect(
+      within(memberRow).getByRole('button', { name: /^(Paid|Unpaid) status for / }),
+    ).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('marks a complete autosaved card that was never formally submitted', async () => {
