@@ -2,10 +2,12 @@
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import create_access_token
+from app.core.config import get_settings
 from app.models import League, LeagueMember, NflGame, NflWeek, User
 from app.models.enums import GameStatus, LeagueRole, WeekStatus
 
@@ -48,10 +50,14 @@ def _fixture(db_session: Session, client) -> tuple[User, User, NflWeek, NflGame]
     )
     db_session.add(week)
     db_session.flush()
+    # A Monday kickoff counts as Monday Night Football, which makes a card need MNF guesses.
+    kickoff = now + timedelta(days=1)
+    if kickoff.astimezone(ZoneInfo(get_settings().scheduler_timezone)).weekday() == 0:
+        kickoff += timedelta(days=1)
     game = NflGame(
         week_id=week.id,
         espn_game_id=f"submissions-{uuid.uuid4().hex}",
-        kickoff_time=now + timedelta(days=1),
+        kickoff_time=kickoff,
         away_team="BUF",
         home_team="KC",
         game_status=GameStatus.SCHEDULED,

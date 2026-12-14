@@ -2,12 +2,14 @@
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import create_access_token
 from app.core.exceptions import NotFoundError
+from app.core.config import get_settings
 from app.models import JobExecution, League, LeagueMember, NflGame, NflWeek, Pick, User
 from app.models.enums import GameStatus, LeagueRole, WeekStatus
 from app.repositories import league_repository, nfl_game_repository, nfl_week_repository
@@ -353,6 +355,8 @@ def _make_last_game_monday_night(db_session: Session, games: list[NflGame]) -> N
     """Move the last game to a future Monday midday (Monday in every US timezone)."""
     now = datetime.now(timezone.utc)
     days = (7 - now.weekday()) % 7 or 7
+    if days < 3:  # stay after the other fixture games, which can fall on tomorrow's Monday
+        days += 7
     games[-1].kickoff_time = (now + timedelta(days=days)).replace(
         hour=18, minute=0, second=0, microsecond=0
     )
@@ -549,8 +553,13 @@ def test_all_picks_omits_members_without_a_complete_card(client, db_session: Ses
         headers=_auth_header(submitted),
     )
 
+    # A Monday (Chicago) kickoff is Monday Night Football, which the autosaved card has no
+    # guesses for, so lock the games on a day that is never Monday.
+    locked_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    if locked_at.astimezone(ZoneInfo(get_settings().scheduler_timezone)).weekday() == 0:
+        locked_at -= timedelta(days=1)
     for game in games:
-        game.kickoff_time = datetime.now(timezone.utc) - timedelta(minutes=1)
+        game.kickoff_time = locked_at
     db_session.commit()
 
     response = client.get("/api/v1/picks/all/current", headers=_auth_header(complete))
