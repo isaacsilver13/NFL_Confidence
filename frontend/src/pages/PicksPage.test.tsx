@@ -585,7 +585,7 @@ describe('PicksPage', () => {
     expect(kcImages.length).toBeGreaterThan(0)
   })
 
-  it('hides the score and clock for an in-progress game until it is final', async () => {
+  it('shows the score and clock for an in-progress game', async () => {
     mockedFetchCurrentPicksCard.mockResolvedValueOnce({
       week,
       games: [
@@ -598,9 +598,8 @@ describe('PicksPage', () => {
     renderPage()
 
     await screen.findByRole('heading', { name: /Week 1 picks/i })
-    expect(screen.queryByText('14–21')).not.toBeInTheDocument()
-    expect(screen.queryByText('Q3 · 8:42')).not.toBeInTheDocument()
-    expect(screen.queryByText('Live')).not.toBeInTheDocument()
+    expect(screen.getByText('14–21')).toBeInTheDocument()
+    expect(screen.getByText('Q3 8:42')).toBeInTheDocument()
   })
 
   it('shows the final score and highlights the winning team', async () => {

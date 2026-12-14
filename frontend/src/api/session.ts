@@ -7,6 +7,7 @@ import type { User } from '@/types/auth'
 import type { League, LeagueMember } from '@/types/league'
 import type { NflWeek, NflGame, NflPick, WeekSubmission } from '@/types/nfl'
 import { apiFetch } from './client'
+import { withLiveScores } from './liveScores'
 
 /** All data needed to initialize the authenticated app. */
 export interface SessionBootstrap {
@@ -36,5 +37,6 @@ export interface CurrentPicksCard {
 
 /** Fetches week + games + picks for the current week in a single request. */
 export async function fetchCurrentPicksCard(): Promise<CurrentPicksCard> {
-  return apiFetch<CurrentPicksCard>('/picks/card/current')
+  const card = await apiFetch<CurrentPicksCard>('/picks/card/current')
+  return { ...card, games: await withLiveScores(card.games) }
 }
