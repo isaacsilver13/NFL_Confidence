@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import create_access_token
-from app.core.exceptions import NotFoundError
 from app.core.config import get_settings
+from app.core.exceptions import NotFoundError
 from app.models import JobExecution, League, LeagueMember, NflGame, NflWeek, Pick, User
 from app.models.enums import GameStatus, LeagueRole, WeekStatus
 from app.repositories import league_repository, nfl_game_repository, nfl_week_repository
