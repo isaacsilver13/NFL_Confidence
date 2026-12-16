@@ -132,8 +132,13 @@ export function WhatIfModal({ week, onClose }: { week: number; onClose: () => vo
     })
   }
 
+  // Focus once on open: the page refetches every minute and re-creates onClose, which would
+  // otherwise pull focus back to Close while the user is picking winners.
   useEffect(() => {
     closeRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') onClose()
     }
@@ -176,9 +181,11 @@ export function WhatIfModal({ week, onClose }: { week: number; onClose: () => vo
             </p>
           )}
           {me && (
-            <p className="text-base font-black text-primary dark:text-night-ink" aria-live="polite">
-              You: {ordinal(me.baselineRank)}
-              {me.rank !== me.baselineRank && ` → ${ordinal(me.rank)}`}
+            <p className="text-base font-black text-primary dark:text-night-ink">
+              <span aria-live="polite">
+                You: {ordinal(me.baselineRank)}
+                {me.rank !== me.baselineRank && ` → ${ordinal(me.rank)}`}
+              </span>
               {isFetching && (
                 <span className="ml-2 text-xs font-bold text-ink-muted">updating…</span>
               )}
