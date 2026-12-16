@@ -1,16 +1,14 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { gameState } from '@/api/liveScores'
 import { fetchPickHistory, fetchWeekGames } from '@/api/nfl'
 import { getTeamNickname } from '@/assets/teamLogos'
 import type { HistoricalPick, NflGame } from '@/types/nfl'
 
 const COLLAPSED_COUNT = 3
 
-function gameState(game: NflGame): string {
-  if (game.status === 'final') return game.period && game.period > 4 ? 'Final/OT' : 'Final'
-  if (!game.period) return 'Live'
-  const quarter = game.period > 4 ? 'OT' : `Q${game.period}`
-  return game.clock ? `${quarter} ${game.clock}` : quarter
+function teamScore(team: string, score: number | null): string {
+  return score === null ? getTeamNickname(team) : `${getTeamNickname(team)} ${score}`
 }
 
 function pickLine(game: NflGame, pick: HistoricalPick | undefined): string | null {
@@ -111,8 +109,8 @@ export function ScoreFeed({ week }: { week: number }) {
                   {isFresh && <span className="font-bold text-accent"> · Updated</span>}
                 </p>
                 <p className="font-bold text-ink dark:text-night-ink">
-                  {getTeamNickname(game.awayTeam)} {game.awayScore ?? 0},{' '}
-                  {getTeamNickname(game.homeTeam)} {game.homeScore ?? 0}
+                  {teamScore(game.awayTeam, game.awayScore)},{' '}
+                  {teamScore(game.homeTeam, game.homeScore)}
                 </p>
                 {line && <p className="text-xs text-ink-muted dark:text-night-text">{line}</p>}
               </div>

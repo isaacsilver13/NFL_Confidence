@@ -17,6 +17,7 @@ import { LastRefreshed } from '@/components/nfl/LastRefreshed'
 import { TeamLogo } from '@/components/nfl/TeamLogo'
 import { getTeamSelectionStyle } from '@/components/nfl/teamPalette'
 import { getPicksCardRefetchInterval } from '@/features/nfl/picksPolling'
+import { gameState } from '@/api/liveScores'
 import type { MnfGuesses, NflGame, NflPick, NflWeek, PickInput, WeekSubmission } from '@/types/nfl'
 
 const AUTO_SAVE_DEBOUNCE_MS = 400
@@ -657,13 +658,15 @@ function GamesForm({
                 </div>
                 <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
                   <MatchupTeam game={game} side="away" />
-                  {game.status === 'final' ? (
+                  {game.status !== 'scheduled' &&
+                  game.awayScore !== null &&
+                  game.homeScore !== null ? (
                     <div className="flex flex-col items-center leading-tight">
                       <span className="text-sm font-black text-primary dark:text-night-ink">
-                        {game.awayScore ?? 0}–{game.homeScore ?? 0}
+                        {game.awayScore}–{game.homeScore}
                       </span>
                       <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted dark:text-night-muted">
-                        {game.isTie ? 'Final · Tie' : 'Final'}
+                        {game.isTie ? 'Final · Tie' : gameState(game)}
                       </span>
                     </div>
                   ) : (

@@ -45,6 +45,14 @@ describe('getPicksCardRefetchInterval', () => {
     )
   })
 
+  it('keeps polling an ESPN final the server has not recorded yet', () => {
+    const unrecorded = { ...game('final'), awayScore: 27, homeScore: 30 }
+    expect(getPicksCardRefetchInterval(cardWith([unrecorded]))).toBe(LIVE_GAME_POLL_INTERVAL_MS)
+    expect(getPicksCardRefetchInterval(cardWith([{ ...unrecorded, winningTeam: 'KC' }]))).toBe(
+      false,
+    )
+  })
+
   it('returns false when no game is live', () => {
     expect(getPicksCardRefetchInterval(cardWith([game('scheduled'), game('final')]))).toBe(false)
   })

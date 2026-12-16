@@ -11,6 +11,7 @@ import type {
   WeekSubmission,
 } from '@/types/nfl'
 import { apiFetch } from './client'
+import { withLiveScores } from './liveScores'
 
 export function fetchCurrentWeek(): Promise<NflWeek> {
   return apiFetch<NflWeek>('/weeks/current')
@@ -25,7 +26,7 @@ export function fetchCurrentGames(): Promise<NflGame[]> {
 }
 
 export function fetchWeekGames(week: number): Promise<NflGame[]> {
-  return apiFetch<NflGame[]>(`/games?week=${week}`)
+  return apiFetch<NflGame[]>(`/games?week=${week}`).then(withLiveScores)
 }
 
 export function fetchCurrentPicks(): Promise<NflPick[]> {

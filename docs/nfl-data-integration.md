@@ -63,3 +63,7 @@ The seed imports weeks 1 through `--weeks` from ESPN through the same `import_ga
 ## Boundaries and follow-up work
 
 This integration provides normalization, persistence, read APIs, and an explicit import job. It does not provide automatic polling, score recalculation, result aggregation, or notifications. Those responsibilities belong to the background-job and scoring phases. Redis caching and retry/backoff should be added with the polling workflow rather than introduced into this initial import path.
+
+## Live scores in the browser
+
+The server cannot reach ESPN from Fly, and nflverse publishes scores only after a game ends. `frontend/src/api/liveScores.ts` therefore fetches ESPN's scoreboard from the user's browser and overlays score, quarter and clock on started games. It is unofficial and display only: nothing is saved, and results and scoring still come from the server. Any ESPN failure leaves the server data unchanged.
