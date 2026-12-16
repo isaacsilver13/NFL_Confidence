@@ -15,6 +15,7 @@ import { LeaderboardPage } from './LeaderboardPage'
 vi.mock('@/api/leaderboard', () => ({
   fetchWeeklyLeaderboard: vi.fn(),
   fetchWeeklyOutcomeScenarios: vi.fn(),
+  fetchWeeklyWhatIf: vi.fn(),
 }))
 
 vi.mock('@/api/nfl', () => ({

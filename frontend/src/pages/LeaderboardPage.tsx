@@ -8,6 +8,7 @@ import { LastRefreshed } from '@/components/nfl/LastRefreshed'
 import { AllPicksModal } from '@/components/leaderboard/AllPicksModal'
 import { OutcomeScenariosModal } from '@/components/leaderboard/OutcomeScenariosModal'
 import { ScoreFeed } from '@/components/leaderboard/ScoreFeed'
+import { WhatIfModal } from '@/components/leaderboard/WhatIfModal'
 import { Button } from '@/components/ui/Button'
 import { SortableTh } from '@/components/ui/SortableTable'
 import { useTableSort } from '@/components/ui/useTableSort'
@@ -202,6 +203,7 @@ export function LeaderboardPage({
   const [showAllPicks, setShowAllPicks] = useState(false)
   const [selectedMember, setSelectedMember] = useState<{ id: string; name: string }>()
   const [showOutcomeScenarios, setShowOutcomeScenarios] = useState(false)
+  const [showWhatIf, setShowWhatIf] = useState(false)
   const weeksQuery = useQuery({
     queryKey: ['leaderboard', 'weeks', 'started'],
     queryFn: fetchStartedWeeks,
@@ -226,6 +228,8 @@ export function LeaderboardPage({
   const canShowOutcomeScenarios =
     selectedWeek === currentWeekQuery.data?.weekNumber &&
     query.data?.outcomeScenariosAvailable === true
+  const canShowWhatIf =
+    selectedWeek === currentWeekQuery.data?.weekNumber && query.data?.picksRevealed === true
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -246,6 +250,11 @@ export function LeaderboardPage({
           {canShowOutcomeScenarios && (
             <Button type="button" variant="secondary" onClick={() => setShowOutcomeScenarios(true)}>
               See possible finishes
+            </Button>
+          )}
+          {canShowWhatIf && (
+            <Button type="button" variant="secondary" onClick={() => setShowWhatIf(true)}>
+              What if…
             </Button>
           )}
           <label className="flex items-center gap-3 text-sm font-bold text-ink-muted dark:text-night-text">
@@ -281,6 +290,9 @@ export function LeaderboardPage({
       )}
       {showOutcomeScenarios && selectedWeek !== undefined && (
         <OutcomeScenariosModal week={selectedWeek} onClose={() => setShowOutcomeScenarios(false)} />
+      )}
+      {showWhatIf && selectedWeek !== undefined && (
+        <WhatIfModal week={selectedWeek} onClose={() => setShowWhatIf(false)} />
       )}
 
       {selectedWeek === undefined && !weeksQuery.isPending && !currentWeekQuery.isPending && (
