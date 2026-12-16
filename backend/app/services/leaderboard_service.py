@@ -11,7 +11,7 @@ from sqlalchemy import ColumnElement, desc, distinct, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.config import get_settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.models.enums import GameStatus, WeekStatus
 from app.models.league import League
 from app.models.league_member import LeagueMember
@@ -42,6 +42,9 @@ from app.schemas.leaderboard import (
     WeekLabelRead,
     WeeklyLeaderboardRead,
     WeeklyPickBreakdownRead,
+    WhatIfGameRead,
+    WhatIfMemberRead,
+    WhatIfRead,
 )
 from app.services import picks_service, scoring_service, weeks_service
 
@@ -276,8 +279,8 @@ def _projected_ranks(
     results: list[WeeklyResult],
     pick_by_user_game: dict[tuple[uuid.UUID, uuid.UUID], Pick],
     outcomes: list[tuple[NflGame, str]],
-) -> list[tuple[uuid.UUID, str, int]]:
-    """Rank every member as (user id, name, rank) if each (game, winner) in `outcomes`
+) -> list[tuple[uuid.UUID, str, int, int]]:
+    """Rank every member as (user id, name, rank, points) if each (game, winner) in `outcomes`
     happens, using the live leaderboard tie-breakers. Equal scores share a rank. Final games
     are already scored."""
     projected: list[tuple[uuid.UUID, str, int, int, int]] = []
@@ -299,7 +302,7 @@ def _projected_ranks(
         projected.append((result.user_id, result.user.display_name, points, correct, worst_miss))
 
     ordered = sorted(projected, key=lambda row: (-row[2], -row[3], row[4], row[1]))
-    ranked: list[tuple[uuid.UUID, str, int]] = []
+    ranked: list[tuple[uuid.UUID, str, int, int]] = []
     previous_score: tuple[int, int, int] | None = None
     rank = 0
     for position, (user_id, name, points, correct, worst_miss) in enumerate(ordered, start=1):
@@ -307,7 +310,7 @@ def _projected_ranks(
         if score != previous_score:
             rank = position
             previous_score = score
-        ranked.append((user_id, name, rank))
+        ranked.append((user_id, name, rank, points))
     return ranked
 
 
@@ -328,7 +331,7 @@ def _outcome_scenarios(
                 [(sunday_game, sunday_winner), (monday_game, monday_winner)],
             )
             placements: dict[int, list[str]] = {1: [], 2: [], 3: []}
-            for _, name, rank in ranked:
+            for _, name, rank, _ in ranked:
                 if rank in placements:
                     placements[rank].append(name)
             scenarios.append(
@@ -364,7 +367,7 @@ def _exact_eliminated_user_ids(
         ranked = _projected_ranks(
             results, pick_by_user_game, list(zip(unresolved, winners, strict=True))
         )
-        alive.update(user_id for user_id, _, rank in ranked if rank <= _PAID_PLACES)
+        alive.update(user_id for user_id, _, rank, _ in ranked if rank <= _PAID_PLACES)
         if alive >= everyone:
             break
     return everyone - alive
@@ -399,7 +402,7 @@ def _impactful_games(
             results, pick_by_user_game, list(zip(unresolved, winners, strict=False))
         )
         podium[home_wins] = frozenset(
-            (user_id, rank) for user_id, _, rank in ranked if rank <= _PAID_PLACES
+            (user_id, rank) for user_id, _, rank, _ in ranked if rank <= _PAID_PLACES
         )
     return [
         game
@@ -508,6 +511,78 @@ def get_weekly_outcome_scenarios(
             home_team=monday_game.home_team,
         ),
         scenarios=_outcome_scenarios(results=results, games=games, picks=picks),
+    )
+
+
+def get_what_if(
+    db: Session, *, league: League, week_number: int, winners: dict[uuid.UUID, str]
+) -> WhatIfRead:
+    """Re-rank the week as if each unfinished game in `winners` went that way.
+
+    Read-only: nothing is stored. Games that went final keep their real result, so a stale
+    pick for one is ignored rather than rejected.
+    """
+    week = _get_week(db, league, week_number)
+    games = nfl_game_repository.get_by_week_id(db, week.id)
+    if not games or min(game.kickoff_time for game in games) > datetime.now(timezone.utc):
+        raise NotFoundError("What-if scenarios open once the week's first game kicks off.")
+    games_by_id = {game.id: game for game in games}
+    for game_id, team in winners.items():
+        game = games_by_id.get(game_id)
+        if game is None:
+            raise ValidationError("That game is not part of this week.")
+        if team not in (game.away_team, game.home_team):
+            raise ValidationError(f"{team} is not playing in {game.away_team} at {game.home_team}.")
+
+    results = weekly_result_repository.list_by_league_and_week(
+        db, league_id=league.id, week_id=week.id
+    )
+    submitted_user_ids = picks_service.list_submitted_user_ids(db, week_id=week.id)
+    results = [result for result in results if result.user_id in submitted_user_ids]
+    if not results:
+        raise NotFoundError(f"Week {week.week_number} has no leaderboard data.")
+    picks = pick_repository.list_by_week_and_users(
+        db,
+        week_id=week.id,
+        user_ids={result.user_id for result in results if result.user_id is not None},
+    )
+    pick_by_user_game = {
+        (pick.user_id, pick.game_id): pick for pick in picks if pick.voided_at is None
+    }
+    # ponytail: tie games (nobody scores) can't be chosen, as in _exact_eliminated_user_ids.
+    unresolved = sorted(
+        (game for game in games if game.game_status not in _TERMINAL_STATUSES),
+        key=lambda game: game.kickoff_time,
+    )
+    outcomes = [(game, winners[game.id]) for game in unresolved if game.id in winners]
+    baseline = {
+        user_id: rank for user_id, _, rank, _ in _projected_ranks(results, pick_by_user_game, [])
+    }
+    impactful = _impactful_games(results=results, games=games, picks=picks) or []
+    return WhatIfRead(
+        week=WeekLabelRead(week_number=week.week_number, season_number=week.season),
+        games=[
+            WhatIfGameRead(
+                game_id=game.id,
+                away_team=game.away_team,
+                home_team=game.home_team,
+                status=game.game_status.value,
+                is_impactful=game in impactful,
+            )
+            for game in unresolved
+        ],
+        standings=[
+            WhatIfMemberRead(
+                member_id=user_id,
+                member_name=name,
+                points=points,
+                rank=rank,
+                baseline_rank=baseline[user_id],
+            )
+            for user_id, name, rank, points in _projected_ranks(
+                results, pick_by_user_game, outcomes
+            )
+        ],
     )
 
 

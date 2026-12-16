@@ -4,6 +4,7 @@ import type {
   PickBreakdown,
   SeasonStandings,
   WeeklyLeaderboard,
+  WhatIf,
 } from '@/types/leaderboard'
 import { apiFetch } from './client'
 
@@ -22,6 +23,14 @@ export function fetchWeeklyLeaderboard(week?: number): Promise<WeeklyLeaderboard
 
 export function fetchWeeklyOutcomeScenarios(week: number): Promise<OutcomeScenarios> {
   return apiFetch<OutcomeScenarios>(`/leaderboard/week/${week}/outcome-scenarios`)
+}
+
+// game id -> hypothetical winner. Read-only on the server; POST only to carry the body.
+export function fetchWeeklyWhatIf(week: number, winners: Record<string, string>): Promise<WhatIf> {
+  return apiFetch<WhatIf>(`/leaderboard/week/${week}/what-if`, {
+    method: 'POST',
+    body: JSON.stringify({ winners }),
+  })
 }
 
 export function fetchSeasonStandings(season?: number): Promise<SeasonStandings> {

@@ -105,3 +105,26 @@ export interface GamePicks {
   homeTeam: string
   picks: GamePickDetail[]
 }
+
+export interface WhatIfGame {
+  gameId: string
+  awayTeam: string
+  homeTeam: string
+  status: string
+  isImpactful: boolean
+}
+
+export interface WhatIfMember {
+  memberId: string
+  memberName: string
+  points: number
+  rank: number
+  // Rank with no hypothetical winners applied.
+  baselineRank: number
+}
+
+export interface WhatIf {
+  week: { weekNumber: number; seasonNumber: number }
+  games: WhatIfGame[]
+  standings: WhatIfMember[]
+}

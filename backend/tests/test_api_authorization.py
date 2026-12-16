@@ -187,6 +187,28 @@ def test_non_member_gets_403_on_get_leaderboard_week(client, db_session: Session
     assert response.status_code == 403
 
 
+def test_non_member_gets_403_on_post_leaderboard_what_if(client, db_session: Session) -> None:
+    """Non-members should receive 403 when posting a what-if scenario."""
+    owner = _make_user(
+        db_session, google_id="g-owner-lb-wi", email="owner-lb-wi@ex.com", display_name="Owner"
+    )
+    non_member = _make_user(
+        db_session, google_id="g-non-lb-wi", email="non-lb-wi@ex.com", display_name="NonMember"
+    )
+    db_session.commit()
+    client.post(
+        "/api/v1/league", json={"name": "LB What If", "season": 2026}, headers=_auth_header(owner)
+    )
+
+    response = client.post(
+        "/api/v1/leaderboard/week/1/what-if",
+        json={"winners": {}},
+        headers=_auth_header(non_member),
+    )
+
+    assert response.status_code == 403
+
+
 def test_non_member_gets_403_on_get_leaderboard_season(client, db_session: Session) -> None:
     """Non-members should receive 403 when accessing GET /leaderboard/season."""
     owner = _make_user(

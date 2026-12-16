@@ -72,6 +72,36 @@ class OutcomeScenariosRead(CamelModel):
     scenarios: list[OutcomeScenarioRead]
 
 
+class WhatIfRequest(CamelModel):
+    # game id -> hypothetical winning team, for any of the week's unfinished games.
+    winners: dict[uuid.UUID, str] = {}
+
+
+class WhatIfGameRead(CamelModel):
+    game_id: uuid.UUID
+    away_team: str
+    home_team: str
+    status: str
+    # Its winner can change who holds 1st, 2nd or 3rd (see impactful_games).
+    is_impactful: bool = False
+
+
+class WhatIfMemberRead(CamelModel):
+    member_id: uuid.UUID
+    member_name: str
+    points: int
+    rank: int
+    # Rank with no hypothetical winners applied, on the same tie-breakers.
+    baseline_rank: int
+
+
+class WhatIfRead(CamelModel):
+    week: WeekLabelRead
+    # The week's unfinished games, the ones a scenario can set.
+    games: list[WhatIfGameRead]
+    standings: list[WhatIfMemberRead]
+
+
 class SeasonStandingsRead(CamelModel):
     season: int
     standings: list[LeaderboardMemberRead]

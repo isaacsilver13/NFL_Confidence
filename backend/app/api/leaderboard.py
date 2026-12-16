@@ -15,6 +15,7 @@ from app.models.league_member import LeagueMember
 from app.models.nfl_week import NflWeek
 from app.models.user import User
 from app.repositories import nfl_game_repository, nfl_week_repository
+from app.schemas.leaderboard import WhatIfRequest
 from app.services import leaderboard_service
 
 router = APIRouter(prefix="/leaderboard", tags=["leaderboard"])
@@ -68,6 +69,21 @@ def get_weekly_outcome_scenarios(
     league, member = league_member
     result = leaderboard_service.get_weekly_outcome_scenarios(
         db, league=league, week_number=week_number
+    )
+    return success(result.model_dump(mode="json", by_alias=True))
+
+
+@router.post("/week/{week_number}/what-if")
+def get_weekly_what_if(
+    week_number: int,
+    body: WhatIfRequest,
+    league_member: tuple[League, LeagueMember] = Depends(get_active_league_member),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read-only projection: POST only to carry the chosen winners in a body."""
+    league, member = league_member
+    result = leaderboard_service.get_what_if(
+        db, league=league, week_number=week_number, winners=body.winners
     )
     return success(result.model_dump(mode="json", by_alias=True))
 

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import NotFoundError, ValidationError
 from app.models import (
     League,
     LeagueMember,
@@ -1142,3 +1142,117 @@ def test_outcome_scenarios_break_ties_by_lowest_missed_confidence(db_session: Se
     # Same points and correct picks: the lower worst miss (8 vs 10) ranks first, no tie.
     assert scenarios[0].first_place == ["Challenger"]
     assert scenarios[0].second_place == ["Owner"]
+
+
+def _what_if(
+    db: Session, league: League, winners: dict[str, str]
+) -> dict[str, tuple[int, int, int]]:
+    """(points, rank, baseline rank) by member for the _impact_week games, keyed by away team."""
+    games = {
+        game.away_team: game
+        for game in db.query(NflGame).join(NflWeek).filter(NflWeek.week_number == 7).all()
+    }
+    result = leaderboard_service.get_what_if(
+        db,
+        league=league,
+        week_number=7,
+        winners={games[away].id: team for away, team in winners.items()},
+    )
+    return {m.member_name: (m.points, m.rank, m.baseline_rank) for m in result.standings}
+
+
+def test_what_if_with_no_winners_matches_the_baseline(db_session: Session) -> None:
+    league = _impact_week(db_session, kickoff=datetime(2026, 10, 15, tzinfo=timezone.utc))
+
+    result = leaderboard_service.get_what_if(db_session, league=league, week_number=7, winners={})
+
+    assert [(g.away_team, g.status, g.is_impactful) for g in result.games] == [
+        ("BUF", "live", True),
+        ("GB", "live", False),
+    ]
+    assert {m.member_name: (m.points, m.rank, m.baseline_rank) for m in result.standings} == {
+        "P": (20, 1, 1),
+        "Q": (19, 2, 2),
+        "S": (12, 3, 3),
+        "R": (10, 4, 4),
+    }
+
+
+def test_what_if_one_winner_moves_members(db_session: Session) -> None:
+    league = _impact_week(db_session, kickoff=datetime(2026, 10, 15, tzinfo=timezone.utc))
+
+    standings = _what_if(db_session, league, {"BUF": "BUF"})
+
+    assert standings["R"] == (15, 3, 4)
+    assert standings["S"] == (12, 4, 3)
+
+
+def test_what_if_applies_several_winners_at_once(db_session: Session) -> None:
+    league = _impact_week(db_session, kickoff=datetime(2026, 10, 15, tzinfo=timezone.utc))
+    q = db_session.query(User).filter(User.display_name == "Q").one()
+    game2 = db_session.query(NflGame).filter(NflGame.away_team == "GB").one()
+    db_session.add(
+        Pick(
+            user_id=q.id,
+            game_id=game2.id,
+            picked_team="GB",
+            confidence_value=3,
+            locked_at=game2.kickoff_time,
+        )
+    )
+    db_session.flush()
+
+    standings = _what_if(db_session, league, {"BUF": "KC", "GB": "GB"})
+
+    assert standings["Q"] == (22, 1, 2)
+    assert standings["P"] == (20, 2, 1)
+    assert standings["S"] == (17, 3, 3)
+
+
+def test_what_if_tied_members_share_a_rank(db_session: Session) -> None:
+    league = _impact_week(db_session, kickoff=datetime(2026, 10, 15, tzinfo=timezone.utc))
+    r = db_session.query(User).filter(User.display_name == "R").one()
+    result_r = db_session.query(WeeklyResult).filter(WeeklyResult.user_id == r.id).one()
+    # BUF winning lifts R to 12, level with S on points, correct picks and worst miss (5).
+    result_r.total_points, result_r.correct_picks, result_r.highest_confidence_loss = 7, 0, 5
+    db_session.flush()
+
+    standings = _what_if(db_session, league, {"BUF": "BUF"})
+
+    assert standings["R"][:2] == (12, 3)
+    assert standings["S"][:2] == (12, 3)
+
+
+def test_what_if_ignores_games_that_went_final(db_session: Session) -> None:
+    league = _impact_week(db_session, kickoff=datetime(2026, 10, 15, tzinfo=timezone.utc))
+    for game in db_session.query(NflGame).filter(NflGame.away_team.in_(("BUF", "GB"))).all():
+        game.game_status, game.winning_team = GameStatus.FINAL, game.home_team
+    db_session.flush()
+
+    result = leaderboard_service.get_what_if(
+        db_session,
+        league=league,
+        week_number=7,
+        winners={db_session.query(NflGame).filter(NflGame.away_team == "BUF").one().id: "BUF"},
+    )
+
+    assert result.games == []
+    assert all(m.rank == m.baseline_rank for m in result.standings)
+
+
+def test_what_if_rejects_a_team_not_in_the_game(db_session: Session) -> None:
+    league = _impact_week(db_session, kickoff=datetime(2026, 10, 15, tzinfo=timezone.utc))
+
+    with pytest.raises(ValidationError):
+        _what_if(db_session, league, {"BUF": "CHI"})
+    with pytest.raises(ValidationError):
+        leaderboard_service.get_what_if(
+            db_session, league=league, week_number=7, winners={uuid.uuid4(): "KC"}
+        )
+
+
+def test_what_if_is_hidden_until_picks_are_revealed(db_session: Session) -> None:
+    league = _impact_week(db_session, kickoff=datetime.now(timezone.utc) + timedelta(days=2))
+
+    with pytest.raises(NotFoundError):
+        leaderboard_service.get_what_if(db_session, league=league, week_number=7, winners={})
