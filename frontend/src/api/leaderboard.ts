@@ -2,6 +2,7 @@ import type {
   GamePicks,
   OutcomeScenarios,
   PickBreakdown,
+  PlayoffStandings,
   SeasonStandings,
   WeeklyLeaderboard,
   WhatIf,
@@ -35,6 +36,11 @@ export function fetchWeeklyWhatIf(week: number, winners: Record<string, string>)
 
 export function fetchSeasonStandings(season?: number): Promise<SeasonStandings> {
   return apiFetch<SeasonStandings>(withQuery('/leaderboard/season', { season }))
+}
+
+// 404 until the Wild Card round's games are imported.
+export function fetchPlayoffStandings(): Promise<PlayoffStandings> {
+  return apiFetch<PlayoffStandings>('/leaderboard/playoffs')
 }
 
 export function fetchPickBreakdown(): Promise<PickBreakdown> {

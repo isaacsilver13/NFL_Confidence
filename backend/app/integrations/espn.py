@@ -166,6 +166,17 @@ def normalize_event(event: dict[str, Any], *, season: int, week_number: int) -> 
     )
 
 
+# ESPN numbers playoff weeks 1-5 under season type 3; week 4 is the Pro Bowl, which the
+# pool skips. The app numbers the rounds 19-22, as nflverse does.
+_ESPN_PLAYOFF_WEEKS = {19: 1, 20: 2, 21: 3, 22: 5}
+
+
+def _season_type_and_week(week_number: int) -> dict[str, str]:
+    if week_number in _ESPN_PLAYOFF_WEEKS:
+        return {"seasontype": "3", "week": str(_ESPN_PLAYOFF_WEEKS[week_number])}
+    return {"seasontype": "2", "week": str(week_number)}
+
+
 def fetch_schedule(
     season: int,
     week_number: int,
@@ -173,7 +184,7 @@ def fetch_schedule(
     client: httpx.Client | None = None,
 ) -> list[EspnGame]:
     settings = get_settings()
-    params = {"dates": str(season), "seasontype": "2", "week": str(week_number)}
+    params = {"dates": str(season), **_season_type_and_week(week_number)}
     owns_client = client is None
     request_client = client or httpx.Client(
         base_url=settings.nfl_api_base_url,

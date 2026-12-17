@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { AuthContext } from '@/features/auth/AuthContext'
 import type { WhatIf, WhatIfGame, WhatIfMember } from '@/types/leaderboard'
 import { ordinal } from './ordinal'
+import { weekLabel } from '@/features/nfl/weekLabel'
 
 function RankChange({ member }: { member: WhatIfMember }) {
   const moved = member.baselineRank - member.rank
@@ -161,7 +162,7 @@ export function WhatIfModal({ week, onClose }: { week: number; onClose: () => vo
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 id="what-if-title" className="text-lg font-black text-primary dark:text-night-ink">
-              What if — Week {week}
+              What if — {weekLabel(week)}
             </h2>
             <p className="mt-1 text-sm text-ink-muted dark:text-night-muted">
               Pick winners for any unfinished games. Nothing is saved.

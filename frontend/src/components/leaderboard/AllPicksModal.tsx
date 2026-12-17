@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button'
 import { SortableTh } from '@/components/ui/SortableTable'
 import { useTableSort, type SortColumn } from '@/components/ui/useTableSort'
 import { allGamesSettled, pickOutcome, type CellOutcome } from './pickOutcome'
+import { weekLabel } from '@/features/nfl/weekLabel'
 
 const OUTCOME_CELL_CLASS: Record<CellOutcome, string> = {
   correct: 'bg-success/15 font-semibold text-success',
@@ -192,7 +193,7 @@ export function AllPicksModal({
       >
         <div className="flex items-center justify-between gap-3">
           <h2 id="all-picks-title" className="text-lg font-black text-primary dark:text-night-ink">
-            {member ? `${member.name}'s picks` : "Everyone's picks"} — Week {week}
+            {member ? `${member.name}'s picks` : "Everyone's picks"} — {weekLabel(week)}
           </h2>
           <Button ref={closeRef} type="button" variant="quiet" onClick={onClose}>
             Close

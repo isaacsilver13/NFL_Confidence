@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
 from app.core.exceptions import NotFoundError
+from app.core.playoffs import SUPER_BOWL_WEEK, expected_game_count, week_label
 from app.db.session import SessionLocal
+from app.integrations.espn import EspnGame
 from app.integrations.nfl_data import fetch_schedule
 from app.jobs.usage_report import usage_section_html
 from app.models.nfl_game import NflGame
@@ -68,6 +70,19 @@ def run_current_week_sync() -> int:
         return total_imported_games
 
 
+_PLACEHOLDER_TEAMS = {"", "TBD", "TBA"}
+
+
+def _set_matchups(games: list[EspnGame]) -> list[EspnGame]:
+    """Games whose two teams are both known (not a TBD placeholder) and have a kickoff."""
+    return [
+        game
+        for game in games
+        if game.home_team.upper() not in _PLACEHOLDER_TEAMS
+        and game.away_team.upper() not in _PLACEHOLDER_TEAMS
+    ]
+
+
 def run_next_week_import() -> int:
     """Import the next unimported week for the active league."""
 
@@ -78,7 +93,22 @@ def run_next_week_import() -> int:
             return 0
         weeks = nfl_week_repository.list_by_season(db, season=league.season)
         week_number = max((week.week_number for week in weeks), default=0) + 1
-        imported_games = import_games(db, fetch_schedule(league.season, week_number))
+        if week_number > SUPER_BOWL_WEEK:
+            logger.info("NFL schedule import skipped: the season's last round is imported")
+            return 0
+        games = fetch_schedule(league.season, week_number)
+        expected = expected_game_count(week_number)
+        if expected is not None and len(_set_matchups(games)) != expected:
+            # A playoff round opens for picks only with its full slate of matchups.
+            logger.info(
+                "NFL playoff import waiting season=%s week=%s matchups_set=%s expected=%s",
+                league.season,
+                week_number,
+                len(_set_matchups(games)),
+                expected,
+            )
+            return 0
+        imported_games = import_games(db, games)
         logger.info(
             "NFL schedule import complete season=%s week=%s imported_games=%s",
             league.season,
@@ -239,7 +269,7 @@ def _send_weekly_report(db: Session) -> int:
         week_number=week.week_number,
         extra_html=usage_section_html(db),
     )
-    subject = f"{league.name}: Week {week.week_number} Report"
+    subject = f"{league.name}: {week_label(week.week_number)} Report"
     for commissioner in pending:
         send_email(to=commissioner.user.email, subject=subject, html=html)
         db.add(

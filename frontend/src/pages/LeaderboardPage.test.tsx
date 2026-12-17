@@ -129,6 +129,48 @@ describe('LeaderboardPage', () => {
     expect(section).toHaveTextContent('BUF @ KC')
   })
 
+  it('shows a playoff round as results only, with no top-3 race', async () => {
+    mockedFetchStartedWeeks.mockResolvedValue([])
+    mockedFetchCurrentWeek.mockResolvedValue({ ...currentWeek, weekNumber: 20, status: 'playoff' })
+    mockedFetchWeeklyLeaderboard.mockResolvedValue({
+      week: { weekNumber: 20, seasonNumber: 2026, label: 'Divisional', isPlayoff: true },
+      standings: [
+        {
+          rank: 1,
+          memberId: 'user-1',
+          memberName: 'Owner',
+          totalPoints: 10,
+          correctPicks: 1,
+          incorrectPicks: 0,
+          weeklyWins: 0,
+          firstPlaceFinishes: 0,
+          secondPlaceFinishes: 0,
+          thirdPlaceFinishes: 0,
+          payoutCents: 0,
+          pointsRemaining: 5,
+          maxPointsPossible: 0,
+          isEliminated: false,
+          nightGamePicks: [],
+        },
+      ],
+      nightGames: [],
+      picksRevealed: true,
+      outcomeScenariosAvailable: true,
+      impactfulGames: [{ gameId: 'game-1', awayTeam: 'BUF', homeTeam: 'KC' }],
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('Owner')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Divisional — Live' })).toBeInTheDocument()
+    expect(screen.getByText(/no round winner/)).toBeInTheDocument()
+    expect(
+      screen.queryByRole('region', { name: 'Games that can change the top 3' }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'See possible finishes' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'What if…' })).not.toBeInTheDocument()
+  })
+
   it('lists completed weeks alongside the live current week, sorted ascending', async () => {
     mockedFetchStartedWeeks.mockResolvedValue([
       { weekNumber: 1, seasonNumber: 2026 },

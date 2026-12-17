@@ -14,6 +14,7 @@ from html import escape
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
+from app.core.playoffs import week_label
 from app.models.enums import LeagueRole, WeekStatus
 from app.models.league import League
 from app.models.league_member import LeagueMember
@@ -168,7 +169,7 @@ def render_weekly_report_html(
           <p style="font-size:11px;text-transform:uppercase;letter-spacing:0.1em;color:#6f4c14;margin:0 0 4px;">
             {escape(league.name)} &middot; {league.season} Season
           </p>
-          <h1 style="margin:0;font-size:24px;">Week {week.week_number} Report</h1>
+          <h1 style="margin:0;font-size:24px;">{week_label(week.week_number)} Report</h1>
         </div>
 
         <h2 style="font-size:16px;">Scoreboard</h2>

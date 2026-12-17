@@ -15,6 +15,7 @@ from html import escape
 import resend
 
 from app.core.config import get_settings
+from app.core.playoffs import week_label
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ def send_weekly_reminder(
     noun = "pick" if remaining_picks == 1 else "picks"
     html = (
         f"<p>Hi! You still need to make <strong>{remaining_picks} {noun}</strong> "
-        f"for Week {week_number} of the NFL Confidence Pool.</p>"
+        f"for {week_label(week_number)} of the NFL Confidence Pool.</p>"
         f"<p>Picks close when the first game kicks off ({escape(deadline)}). "
         "After that, the whole week is locked.</p>"
         f'<p><a href="{escape(picks_link, quote=True)}">Make my picks</a></p>'

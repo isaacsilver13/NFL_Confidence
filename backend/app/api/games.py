@@ -50,7 +50,7 @@ def get_current_games(
 
 @router.get("")
 def get_week_games(
-    week: int = Query(..., ge=1, le=18),
+    week: int = Query(..., ge=1, le=22),
     league_member: tuple[League, LeagueMember] = Depends(get_active_league_member),
     db: Session = Depends(get_db),
 ) -> dict:

@@ -77,11 +77,21 @@ def count_active_by_user_and_week(db: Session, *, user_id: uuid.UUID, week_id: u
 
 
 def list_complete_user_ids_for_week(
-    db: Session, *, week_id: uuid.UUID, game_count: int
+    db: Session, *, week_id: uuid.UUID, game_count: int, max_value: int | None = None
 ) -> set[uuid.UUID]:
-    """Users whose active picks cover every game with confidences 1..game_count used once."""
+    """Users whose active picks cover every game with distinct confidences.
+
+    By default the values must be exactly 1..game_count. With `max_value` (a playoff round)
+    they may be any distinct values from 1 to max_value; using each one only once across
+    the rounds is enforced when picks are saved.
+    """
     if game_count <= 0:
         return set()
+    value_range = (
+        (func.min(Pick.confidence_value) == 1, func.max(Pick.confidence_value) == game_count)
+        if max_value is None
+        else (func.min(Pick.confidence_value) >= 1, func.max(Pick.confidence_value) <= max_value)
+    )
     rows = db.execute(
         select(Pick.user_id)
         .join(NflGame, Pick.game_id == NflGame.id)
@@ -90,11 +100,52 @@ def list_complete_user_ids_for_week(
         .having(
             func.count(distinct(Pick.game_id)) == game_count,
             func.count(distinct(Pick.confidence_value)) == game_count,
-            func.min(Pick.confidence_value) == 1,
-            func.max(Pick.confidence_value) == game_count,
+            *value_range,
         )
     ).scalars()
     return set(rows)
+
+
+def list_active_in_weeks(
+    db: Session,
+    *,
+    season: int,
+    week_numbers: tuple[int, ...],
+    user_id: uuid.UUID | None = None,
+    exclude_week_id: uuid.UUID | None = None,
+) -> list[Pick]:
+    """Non-voided picks in the given weeks of a season, with their game and week loaded."""
+    query = (
+        select(Pick)
+        .join(NflGame, Pick.game_id == NflGame.id)
+        .join(NflWeek, NflGame.week_id == NflWeek.id)
+        .where(
+            NflWeek.season == season,
+            NflWeek.week_number.in_(week_numbers),
+            Pick.voided_at.is_(None),
+        )
+        .options(joinedload(Pick.game).joinedload(NflGame.week))
+    )
+    if user_id is not None:
+        query = query.where(Pick.user_id == user_id)
+    if exclude_week_id is not None:
+        query = query.where(NflWeek.id != exclude_week_id)
+    return list(db.execute(query).scalars().unique())
+
+
+def list_in_weeks(db: Session, *, season: int, week_numbers: tuple[int, ...]) -> list[Pick]:
+    """Every pick, voided or not, in the given weeks of a season, with game and week loaded."""
+    return list(
+        db.execute(
+            select(Pick)
+            .join(NflGame, Pick.game_id == NflGame.id)
+            .join(NflWeek, NflGame.week_id == NflWeek.id)
+            .where(NflWeek.season == season, NflWeek.week_number.in_(week_numbers))
+            .options(joinedload(Pick.game).joinedload(NflGame.week))
+        )
+        .scalars()
+        .unique()
+    )
 
 
 def list_by_user_and_history_season(

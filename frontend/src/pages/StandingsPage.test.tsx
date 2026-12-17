@@ -3,15 +3,72 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/api/client'
-import { fetchSeasonStandings } from '@/api/leaderboard'
-import type { SeasonStandings } from '@/types/leaderboard'
+import { fetchPlayoffStandings, fetchSeasonStandings } from '@/api/leaderboard'
+import type { PlayoffStandings, SeasonStandings } from '@/types/leaderboard'
 import { StandingsPage } from './StandingsPage'
 
 vi.mock('@/api/leaderboard', () => ({
   fetchSeasonStandings: vi.fn(),
+  fetchPlayoffStandings: vi.fn(),
 }))
 
 const mockedFetchSeasonStandings = vi.mocked(fetchSeasonStandings)
+const mockedFetchPlayoffStandings = vi.mocked(fetchPlayoffStandings)
+
+const round = (weekNumber: number, label: string, gameCount: number, done: boolean) => ({
+  weekNumber,
+  label,
+  gameCount,
+  isImported: done,
+  isLocked: done,
+  isComplete: done,
+})
+
+const playoffs: PlayoffStandings = {
+  season: 2026,
+  totalGames: 13,
+  maxPoints: 91,
+  entryCount: 2,
+  potCents: 2000,
+  firstPlaceCents: 2000,
+  secondPlaceCents: 0,
+  thirdPlaceCents: 0,
+  isFinal: false,
+  rounds: [
+    round(19, 'Wild Card', 6, true),
+    round(20, 'Divisional', 4, false),
+    round(21, 'Conference Championships', 2, false),
+    round(22, 'Super Bowl', 1, false),
+  ],
+  standings: [
+    {
+      rank: 1,
+      memberId: 'user-1',
+      memberName: 'Avery',
+      totalPoints: 63,
+      correctPicks: 6,
+      incorrectPicks: 0,
+      maxPointsPossible: 91,
+      valuesUsed: [8, 9, 10, 11, 12, 13],
+      isEligible: true,
+      outReason: null,
+      payoutCents: 0,
+    },
+    {
+      rank: null,
+      memberId: 'user-2',
+      memberName: 'Blake',
+      totalPoints: 0,
+      correctPicks: 0,
+      incorrectPicks: 6,
+      maxPointsPossible: 70,
+      valuesUsed: [1, 2, 3, 4, 5, 6],
+      isEligible: false,
+      outReason: 'Picks voided',
+      payoutCents: 0,
+    },
+  ],
+}
 
 const standings: SeasonStandings = {
   season: 2026,
@@ -49,6 +106,33 @@ function renderPage() {
 describe('StandingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // No playoffs yet unless a test says so.
+    mockedFetchPlayoffStandings.mockRejectedValue(new ApiError(404, 'NOT_FOUND', 'not found'))
+  })
+
+  it('shows the playoff pool once the playoffs start', async () => {
+    mockedFetchSeasonStandings.mockResolvedValue(standings)
+    mockedFetchPlayoffStandings.mockResolvedValue(playoffs)
+
+    renderPage()
+
+    expect(await screen.findByRole('heading', { name: 'Playoffs' })).toBeInTheDocument()
+    expect(screen.getByText('Wild Card: Final')).toBeInTheDocument()
+    expect(screen.getByText('Divisional: Not set yet')).toBeInTheDocument()
+    const table = screen.getByRole('table', { name: 'Playoff standings' })
+    expect(within(table).getByText('Avery')).toBeInTheDocument()
+    expect(within(table).getByText('63')).toBeInTheDocument()
+    expect(within(table).getByText('Out: Picks voided')).toBeInTheDocument()
+    expect(within(table).queryByText('Payout')).not.toBeInTheDocument()
+  })
+
+  it('hides the playoff pool before the playoffs', async () => {
+    mockedFetchSeasonStandings.mockResolvedValue(standings)
+
+    renderPage()
+
+    expect(await screen.findByText('Owner')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Playoffs' })).not.toBeInTheDocument()
   })
 
   it('shows a loading message while standings are pending', () => {

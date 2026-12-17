@@ -7,6 +7,8 @@ export interface NflWeek {
   status: string
   locksAt?: string | null
   isLocked?: boolean
+  label?: string
+  isPlayoff?: boolean
 }
 
 export interface LastRefreshed {
@@ -91,6 +93,11 @@ export interface WeekSubmission {
   requiresMnfGuess?: boolean
   mnfGuessPoints?: number | null
   mnfGuessYards?: number | null
+  // Playoffs: the highest value on the card (13), the values used in earlier rounds,
+  // and why the member can't pick (missed a round, or picks voided).
+  confidenceMax?: number
+  usedConfidences?: number[]
+  playoffOutReason?: string | null
 }
 
 export interface MnfGuesses {
