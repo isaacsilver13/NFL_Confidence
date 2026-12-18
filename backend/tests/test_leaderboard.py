@@ -881,6 +881,8 @@ def test_season_standings_count_completed_weeks_played(db_session: Session) -> N
     )
     for week_number, users in ((1, [owner, challenger]), (2, [owner])):
         week, _ = _week_and_games(db_session, league, week_number)
+        for user in users:
+            _submit(db_session, user=user, week=week)
         db_session.add_all(
             [
                 WeeklyResult(
@@ -900,6 +902,69 @@ def test_season_standings_count_completed_weeks_played(db_session: Session) -> N
 
     weeks_played = {m.member_name: m.weeks_played for m in result.standings}
     assert weeks_played == {"Owner": 2, "Challenger": 1}
+
+
+def test_season_standings_weeks_played_only_counts_complete_picks(db_session: Session) -> None:
+    owner = _user(db_session, "Owner")
+    league = _league(db_session, owner)
+    owner, challenger = _members(db_session, league)
+    db_session.add_all(
+        [
+            SeasonResult(league_id=league.id, user_id=user.id, season=league.season)
+            for user in (owner, challenger)
+        ]
+    )
+    week_one, games_one = _week_and_games(db_session, league, 1)
+    week_two, games_two = _week_and_games(db_session, league, 2)
+    # Scoring writes a weekly result for every member, picks or not.
+    for week in (week_one, week_two):
+        db_session.add_all(
+            [
+                WeeklyResult(
+                    league_id=league.id,
+                    week_id=week.id,
+                    user_id=user.id,
+                    total_points=0,
+                    correct_picks=1,
+                    incorrect_picks=1,
+                )
+                for user in (owner, challenger)
+            ]
+        )
+    # Week 1: the owner pressed Submit; the challenger never did, but saved a complete card.
+    _submit(db_session, user=owner, week=week_one)
+    db_session.add_all(
+        [
+            Pick(
+                user_id=challenger.id,
+                game_id=game.id,
+                picked_team=game.home_team,
+                confidence_value=value,
+            )
+            for value, game in enumerate(games_one, start=1)
+        ]
+    )
+    # Week 2: the owner saved only one of two games, and the challenger picked nothing.
+    db_session.add(
+        Pick(
+            user_id=owner.id,
+            game_id=games_two[0].id,
+            picked_team=games_two[0].home_team,
+            confidence_value=2,
+        )
+    )
+    db_session.flush()
+
+    result = leaderboard_service.get_season_standings(db_session, league=league)
+
+    by_name = {m.member_name: m for m in result.standings}
+    assert {name: m.weeks_played for name, m in by_name.items()} == {
+        "Owner": 1,
+        "Challenger": 1,
+    }
+    # The pick record still covers every finished week.
+    assert by_name["Owner"].correct_picks == 2
+    assert by_name["Owner"].incorrect_picks == 2
 
 
 def _breakdown_fixture(db: Session) -> tuple[League, User, User, User]:

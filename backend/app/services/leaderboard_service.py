@@ -602,12 +602,12 @@ def get_season_standings(
     standings = _ranked_members(results, season=True)
     # SeasonResult stores points and placements, but no pick record. Aggregate
     # the same completed weeks used by season scoring instead of returning 0-0.
-    records = db.execute(
+    rows = db.execute(
         select(
             WeeklyResult.user_id,
-            func.sum(WeeklyResult.correct_picks),
-            func.sum(WeeklyResult.incorrect_picks),
-            func.count(WeeklyResult.id),
+            WeeklyResult.week_id,
+            WeeklyResult.correct_picks,
+            WeeklyResult.incorrect_picks,
         )
         .join(NflWeek, WeeklyResult.week_id == NflWeek.id)
         .where(
@@ -616,12 +616,20 @@ def get_season_standings(
             NflWeek.status == WeekStatus.COMPLETE,
             NflWeek.week_number <= LAST_REGULAR_SEASON_WEEK,
         )
-        .group_by(WeeklyResult.user_id)
     ).all()
-    records_by_user = {
-        user_id: (correct or 0, incorrect or 0, weeks)
-        for user_id, correct, incorrect, weeks in records
+    # A week counts as played only when the member had an official entry for it: a formal
+    # submission or a complete card, the same rule the weekly leaderboard uses. Every member
+    # gets a WeeklyResult row whether or not they picked, so the rows alone overcount.
+    entered_by_week = {
+        week_id: picks_service.list_submitted_user_ids(db, week_id=week_id)
+        for week_id in {row.week_id for row in rows}
     }
+    records_by_user: dict[uuid.UUID, list[int]] = defaultdict(lambda: [0, 0, 0])
+    for row in rows:
+        record = records_by_user[row.user_id]
+        record[0] += row.correct_picks or 0
+        record[1] += row.incorrect_picks or 0
+        record[2] += row.user_id in entered_by_week[row.week_id]
     for member in standings:
         member.correct_picks, member.incorrect_picks, member.weeks_played = records_by_user.get(
             member.member_id, (0, 0, 0)
