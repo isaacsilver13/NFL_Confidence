@@ -9,8 +9,9 @@ import { useTableSort } from '@/components/ui/useTableSort'
 import type { LeaderboardMember } from '@/types/leaderboard'
 
 const weeksPlayed = (m: LeaderboardMember) => m.weeksPlayed ?? 0
+// Weeks with incomplete picks don't count as played, so their points stay out of the average.
 const avgPointsPerWeek = (m: LeaderboardMember) =>
-  weeksPlayed(m) > 0 ? m.totalPoints / weeksPlayed(m) : null
+  weeksPlayed(m) > 0 ? (m.weeksPlayedPoints ?? m.totalPoints) / weeksPlayed(m) : null
 
 function StandingsTable({ standings }: { standings: LeaderboardMember[] }) {
   const [minWeeks, setMinWeeks] = useState(0)

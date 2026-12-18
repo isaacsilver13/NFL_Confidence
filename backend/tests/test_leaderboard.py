@@ -924,7 +924,7 @@ def test_season_standings_weeks_played_only_counts_complete_picks(db_session: Se
                     league_id=league.id,
                     week_id=week.id,
                     user_id=user.id,
-                    total_points=0,
+                    total_points=week.week_number * 10,
                     correct_picks=1,
                     incorrect_picks=1,
                 )
@@ -961,6 +961,11 @@ def test_season_standings_weeks_played_only_counts_complete_picks(db_session: Se
     assert {name: m.weeks_played for name, m in by_name.items()} == {
         "Owner": 1,
         "Challenger": 1,
+    }
+    # Only the points from weeks played feed the average per week.
+    assert {name: m.weeks_played_points for name, m in by_name.items()} == {
+        "Owner": 10,
+        "Challenger": 10,
     }
     # The pick record still covers every finished week.
     assert by_name["Owner"].correct_picks == 2

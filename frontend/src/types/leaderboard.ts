@@ -14,6 +14,8 @@ export interface LeaderboardMember {
   weeklyWins: number
   // Season standings only.
   weeksPlayed?: number
+  // Points from just the weeks played; the average per week is based on these.
+  weeksPlayedPoints?: number
   firstPlaceFinishes: number
   secondPlaceFinishes: number
   thirdPlaceFinishes: number

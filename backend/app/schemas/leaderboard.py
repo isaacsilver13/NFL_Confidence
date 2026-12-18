@@ -22,8 +22,10 @@ class LeaderboardMemberRead(CamelModel):
     correct_picks: int = 0
     incorrect_picks: int = 0
     weekly_wins: int = 0
-    # Season only: completed weeks this member has a result for.
+    # Season only: completed weeks this member entered complete picks for, and the points
+    # scored in just those weeks (the average per week uses these, not total_points).
     weeks_played: int = 0
+    weeks_played_points: int = 0
     first_place_finishes: int = 0
     second_place_finishes: int = 0
     third_place_finishes: int = 0

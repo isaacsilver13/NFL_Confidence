@@ -608,6 +608,7 @@ def get_season_standings(
             WeeklyResult.week_id,
             WeeklyResult.correct_picks,
             WeeklyResult.incorrect_picks,
+            WeeklyResult.total_points,
         )
         .join(NflWeek, WeeklyResult.week_id == NflWeek.id)
         .where(
@@ -624,16 +625,21 @@ def get_season_standings(
         week_id: picks_service.list_submitted_user_ids(db, week_id=week_id)
         for week_id in {row.week_id for row in rows}
     }
-    records_by_user: dict[uuid.UUID, list[int]] = defaultdict(lambda: [0, 0, 0])
+    records_by_user: dict[uuid.UUID, list[int]] = defaultdict(lambda: [0, 0, 0, 0])
     for row in rows:
         record = records_by_user[row.user_id]
         record[0] += row.correct_picks or 0
         record[1] += row.incorrect_picks or 0
-        record[2] += row.user_id in entered_by_week[row.week_id]
+        if row.user_id in entered_by_week[row.week_id]:
+            record[2] += 1
+            record[3] += row.total_points or 0
     for member in standings:
-        member.correct_picks, member.incorrect_picks, member.weeks_played = records_by_user.get(
-            member.member_id, (0, 0, 0)
-        )
+        (
+            member.correct_picks,
+            member.incorrect_picks,
+            member.weeks_played,
+            member.weeks_played_points,
+        ) = records_by_user.get(member.member_id, (0, 0, 0, 0))
     if not standings:
         raise NotFoundError(f"Season {target_season} has no standings data.")
     return SeasonStandingsRead(season=target_season, standings=standings)
