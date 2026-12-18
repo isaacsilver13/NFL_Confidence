@@ -8,7 +8,18 @@ from sqlalchemy.orm import Session
 from app.api.league import get_league
 from app.api.session import bootstrap_session
 from app.db.session import Base
-from app.models import League, LeagueMember, NflWeek, SeasonResult, User, WeeklyResult
+from app.models import (
+    League,
+    LeagueMember,
+    MnfGuess,
+    NflGame,
+    NflWeek,
+    Pick,
+    SeasonResult,
+    User,
+    WeeklyResult,
+    WeekSubmission,
+)
 from app.models.enums import LeagueRole, WeekStatus
 from app.services import leaderboard_service
 
@@ -22,6 +33,10 @@ def test_commissioner_names_and_completed_season_record() -> None:
         League.__table__,
         LeagueMember.__table__,
         NflWeek.__table__,
+        NflGame.__table__,
+        Pick.__table__,
+        MnfGuess.__table__,
+        WeekSubmission.__table__,
         WeeklyResult.__table__,
         SeasonResult.__table__,
     ]

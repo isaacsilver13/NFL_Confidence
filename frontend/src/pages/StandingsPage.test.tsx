@@ -82,6 +82,7 @@ const standings: SeasonStandings = {
       incorrectPicks: 2,
       weeklyWins: 2,
       weeksPlayed: 3,
+      weeksPlayedPoints: 42,
       firstPlaceFinishes: 2,
       secondPlaceFinishes: 1,
       thirdPlaceFinishes: 0,
@@ -173,6 +174,20 @@ describe('StandingsPage', () => {
     const cells = within(row).getAllByRole('cell')
     expect(cells[2]).toHaveTextContent('3')
     expect(cells[3]).toHaveTextContent('14.0')
+  })
+
+  it('averages only the points from weeks played', async () => {
+    mockedFetchSeasonStandings.mockResolvedValue({
+      ...standings,
+      standings: [{ ...standings.standings[0], totalPoints: 50, weeksPlayedPoints: 30 }],
+    })
+
+    renderPage()
+
+    const row = within(await screen.findByRole('table')).getByRole('row', { name: /Owner/ })
+    const cells = within(row).getAllByRole('cell')
+    expect(cells[1]).toHaveTextContent('50')
+    expect(cells[3]).toHaveTextContent('10.0')
   })
 
   it('filters the standings by minimum weeks played', async () => {
