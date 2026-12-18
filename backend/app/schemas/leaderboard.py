@@ -2,6 +2,9 @@
 
 import uuid
 
+from pydantic import model_validator
+
+from app.core.playoffs import is_playoff_week, week_label
 from app.schemas.base import CamelModel
 
 
@@ -36,6 +39,14 @@ class LeaderboardMemberRead(CamelModel):
 class WeekLabelRead(CamelModel):
     week_number: int
     season_number: int
+    label: str = ""
+    is_playoff: bool = False
+
+    @model_validator(mode="after")
+    def _fill_label(self) -> "WeekLabelRead":
+        self.label = week_label(self.week_number)
+        self.is_playoff = is_playoff_week(self.week_number)
+        return self
 
 
 class GameLabelRead(CamelModel):
@@ -144,3 +155,41 @@ class GamePicksRead(CamelModel):
     away_team: str
     home_team: str
     picks: list[GamePickDetailRead]
+
+
+class PlayoffRoundRead(CamelModel):
+    week_number: int
+    label: str
+    game_count: int
+    is_imported: bool = False
+    is_locked: bool = False
+    is_complete: bool = False
+
+
+class PlayoffMemberRead(CamelModel):
+    rank: int | None = None
+    member_id: uuid.UUID
+    member_name: str
+    total_points: int = 0
+    correct_picks: int = 0
+    incorrect_picks: int = 0
+    max_points_possible: int = 0
+    # Values on picks in rounds that have locked, so everyone can see what is left.
+    values_used: list[int] = []
+    is_eligible: bool = True
+    out_reason: str | None = None
+    payout_cents: int = 0
+
+
+class PlayoffStandingsRead(CamelModel):
+    season: int
+    total_games: int
+    max_points: int
+    entry_count: int = 0
+    pot_cents: int = 0
+    first_place_cents: int = 0
+    second_place_cents: int = 0
+    third_place_cents: int = 0
+    is_final: bool = False
+    rounds: list[PlayoffRoundRead] = []
+    standings: list[PlayoffMemberRead] = []

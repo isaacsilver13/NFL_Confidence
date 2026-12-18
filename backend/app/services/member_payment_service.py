@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
+from app.core.playoffs import BUY_IN_WEEK, PLAYOFF_WEEKS, is_playoff_week
 from app.models.league import League
 from app.models.league_member import LeagueMember
 from app.models.member_weekly_payment import MemberWeeklyPayment
@@ -22,7 +23,7 @@ from app.services import picks_service, scoring_service, weeks_service
 # stored on the league model — this league's dues have never varied, so a
 # schema field would be speculative until a second league needs a different
 # amount.
-_MEMBER_FEE_CENTS = 1000
+MEMBER_FEE_CENTS = 1000
 _SECOND_PLACE_CENTS = 2000
 _THIRD_PLACE_CENTS = 1000
 
@@ -40,9 +41,25 @@ _SMALL_POT_SPLITS_CENTS: dict[int, tuple[int, int, int]] = {
 }
 
 
+def prize_split_cents(entry_count: int) -> tuple[int, int, int]:
+    """(first, second, third) place prizes for a pot of `entry_count` buy-ins."""
+    if entry_count in _SMALL_POT_SPLITS_CENTS:
+        return _SMALL_POT_SPLITS_CENTS[entry_count]
+    if entry_count <= 0:
+        return 0, 0, 0
+    pot_cents = entry_count * MEMBER_FEE_CENTS
+    return (
+        max(pot_cents - _SECOND_PLACE_CENTS - _THIRD_PLACE_CENTS, 0),
+        _SECOND_PLACE_CENTS,
+        _THIRD_PLACE_CENTS,
+    )
+
+
 def _get_week(db: Session, *, league: League, week_number: int):
+    # The playoffs have one buy-in for all four rounds, recorded on the Wild Card week.
+    payment_week_number = BUY_IN_WEEK if is_playoff_week(week_number) else week_number
     week = nfl_week_repository.get_by_season_and_week(
-        db, season=league.season, week_number=week_number
+        db, season=league.season, week_number=payment_week_number
     )
     if week is None:
         raise NotFoundError(f"Week {week_number} does not exist for this league's season.")
@@ -127,7 +144,19 @@ def void_unpaid_picks(
         for member in members
         if not payments.get(member.user_id, None) or not payments[member.user_id].is_paid
     }
-    picks = pick_repository.list_by_week_and_users(db, week_id=week.id, user_ids=unpaid_user_ids)
+    if is_playoff_week(week_number):
+        # An unpaid playoff buy-in voids every playoff pick, which also puts the member out.
+        picks = [
+            pick
+            for pick in pick_repository.list_in_weeks(
+                db, season=league.season, week_numbers=PLAYOFF_WEEKS
+            )
+            if pick.user_id in unpaid_user_ids
+        ]
+    else:
+        picks = pick_repository.list_by_week_and_users(
+            db, week_id=week.id, user_ids=unpaid_user_ids
+        )
     now = datetime.now(timezone.utc)
     for pick in picks:
         if pick.voided_at is None:
@@ -141,7 +170,8 @@ def void_unpaid_picks(
             affected_user_ids.add(pick.user_id)
             voided_pick_count += 1
     db.flush()
-    scoring_service.score_week(db, league=league, week_id=week.id)
+    for week_id in {pick.game.week_id for pick in picks} | {week.id}:
+        scoring_service.score_week(db, league=league, week_id=week_id)
     return voided_pick_count, len(affected_user_ids)
 
 
@@ -165,25 +195,27 @@ def get_league_pot(db: Session, *, league: League) -> LeaguePot:
     rule as the leaderboard). Based on entries, not payment status.
     """
     week = weeks_service.get_current_week(db)
+    # In the playoffs the pot is the one buy-in, counted from Wild Card entries.
+    pot_week = week
+    if is_playoff_week(week.week_number):
+        pot_week = (
+            nfl_week_repository.get_by_season_and_week(
+                db, season=league.season, week_number=BUY_IN_WEEK
+            )
+            or week
+        )
     _, statuses = picks_service.list_submission_statuses(
-        db, league=league, week_number=week.week_number
+        db, league=league, week_number=pot_week.week_number
     )
     submitted_member_count = sum(
         1 for _, submission, _, has_complete_card in statuses if submission or has_complete_card
     )
-    pot_cents = submitted_member_count * _MEMBER_FEE_CENTS
-    if submitted_member_count in _SMALL_POT_SPLITS_CENTS:
-        first_place_cents, second_place_cents, third_place_cents = _SMALL_POT_SPLITS_CENTS[
-            submitted_member_count
-        ]
-    elif submitted_member_count == 0:
-        first_place_cents, second_place_cents, third_place_cents = 0, 0, 0
-    else:
-        second_place_cents = _SECOND_PLACE_CENTS
-        third_place_cents = _THIRD_PLACE_CENTS
-        first_place_cents = max(pot_cents - second_place_cents - third_place_cents, 0)
+    pot_cents = submitted_member_count * MEMBER_FEE_CENTS
+    first_place_cents, second_place_cents, third_place_cents = prize_split_cents(
+        submitted_member_count
+    )
 
-    locks_at = min((game.kickoff_time for game in week.games), default=None)
+    locks_at = min((game.kickoff_time for game in pot_week.games), default=None)
     is_visible = locks_at is not None and locks_at <= datetime.now(timezone.utc)
 
     return LeaguePot(

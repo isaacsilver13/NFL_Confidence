@@ -7,9 +7,11 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from sqlalchemy.orm import Session
 
+from app.core.playoffs import SUPER_BOWL_WEEK, is_playoff_week
 from app.integrations.espn import EspnGame
 from app.integrations.nfl_data import fetch_total_offense
 from app.models.enums import GameStatus, WeekStatus
+from app.models.nfl_week import NflWeek
 from app.repositories import nfl_game_repository, nfl_week_repository
 from app.services import scoring_service
 
@@ -28,6 +30,12 @@ _END_OF_WEEK_BUFFER = timedelta(hours=6)
 
 # Alternate spellings of the same team across data sources.
 _CANON = {"LA": "LAR", "WAS": "WSH"}
+
+
+def _open_status(week_number: int) -> WeekStatus:
+    if week_number == SUPER_BOWL_WEEK:
+        return WeekStatus.SUPER_BOWL
+    return WeekStatus.PLAYOFF if is_playoff_week(week_number) else WeekStatus.REGULAR
 
 
 def import_games(db: Session, games: list[EspnGame]) -> int:
@@ -53,12 +61,12 @@ def import_games(db: Session, games: list[EspnGame]) -> int:
                 start_date=release_date,
                 end_date=end_date,
             )
-            week.status = WeekStatus.REGULAR
+            week.status = _open_status(week_number)
         else:
             week.start_date = min(week.start_date, first_kickoff)
             week.end_date = max(week.end_date, end_date)
             if week.status == WeekStatus.PRESEASON:
-                week.status = WeekStatus.REGULAR
+                week.status = _open_status(week_number)
 
         for imported_game in week_games:
             db_game = nfl_game_repository.get_by_espn_game_id(db, imported_game.espn_game_id)
@@ -122,7 +130,10 @@ def sync_monday_night_offense(db: Session, *, week_id: uuid.UUID) -> None:
     """Store total yards for a final Monday Night game that lacks them. Failures are non-fatal:
     the yards tie-break just stays inactive until the next sync."""
     games = nfl_game_repository.get_by_week_id(db, week_id)
-    game = scoring_service.monday_night_game(games)
+    week = db.get(NflWeek, week_id)
+    if week is None:
+        return
+    game = scoring_service.tiebreak_game(week.week_number, games)
     if game is None or game.game_status != GameStatus.FINAL or game.total_offense_yards:
         return
     try:

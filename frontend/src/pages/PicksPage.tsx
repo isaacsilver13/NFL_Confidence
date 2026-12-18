@@ -17,6 +17,7 @@ import { LastRefreshed } from '@/components/nfl/LastRefreshed'
 import { TeamLogo } from '@/components/nfl/TeamLogo'
 import { getTeamSelectionStyle } from '@/components/nfl/teamPalette'
 import { getPicksCardRefetchInterval } from '@/features/nfl/picksPolling'
+import { isPlayoffWeek, SUPER_BOWL_WEEK, weekLabel } from '@/features/nfl/weekLabel'
 import { gameState } from '@/api/liveScores'
 import type { MnfGuesses, NflGame, NflPick, NflWeek, PickInput, WeekSubmission } from '@/types/nfl'
 
@@ -91,11 +92,15 @@ function isCompleteDraft(game: NflGame, draft: PickDraft | undefined, gameCount:
   )
 }
 
-function draftSavePayload(games: NflGame[], drafts: PickDrafts): DraftSavePayload {
+function draftSavePayload(
+  games: NflGame[],
+  drafts: PickDrafts,
+  maxConfidence: number = games.length,
+): DraftSavePayload {
   const candidates = games.map((game) => {
     const draft = drafts[game.id]
     const confidence = Number(draft?.confidence ?? 0)
-    const isComplete = isCompleteDraft(game, draft, games.length)
+    const isComplete = isCompleteDraft(game, draft, maxConfidence)
     return { game, team: draft?.team ?? '', confidence, isComplete }
   })
   const confidenceCounts = new Map<number, number>()
@@ -166,7 +171,10 @@ function GamesForm({
     .filter((kickoff) => Number.isFinite(kickoff))
   const earliestKickoff = gameKickoffs.length > 0 ? Math.min(...gameKickoffs) : null
   const locksAt = week.locksAt ? Date.parse(week.locksAt) : earliestKickoff
-  const isLocked = Boolean(week.isLocked || (locksAt !== null && locksAt <= now))
+  const isPastLock = Boolean(week.isLocked || (locksAt !== null && locksAt <= now))
+  // A member who is out of the playoff pool sees the round read-only, like a locked week.
+  const outReason = submission.playoffOutReason ?? null
+  const isLocked = isPastLock || outReason !== null
   const draftsRef = useRef(drafts)
   const guessesRef = useRef({ points: mnfPoints, yards: mnfYards })
   const draftVersionRef = useRef(0)
@@ -200,18 +208,28 @@ function GamesForm({
     }
   }, [])
 
-  const confidenceValues = Array.from({ length: games.length }, (_, index) => index + 1)
+  // In the playoffs each value from 1 to 13 is used once across all four rounds, so the
+  // card offers every value and greys out the ones used in earlier rounds.
+  const maxConfidence = submission.confidenceMax ?? games.length
+  const usedInEarlierRounds = useMemo(
+    () => new Set(submission.usedConfidences ?? []),
+    [submission.usedConfidences],
+  )
+  const isPlayoff = week.isPlayoff ?? isPlayoffWeek(week.weekNumber)
+  const tiebreakGame = week.weekNumber === SUPER_BOWL_WEEK ? 'Super Bowl' : 'Monday Night'
+  const roundLabel = week.label ?? weekLabel(week.weekNumber)
+  const confidenceValues = Array.from({ length: maxConfidence }, (_, index) => index + 1)
   const confidenceUsageByValue = useMemo(() => {
     const usage = new Map<number, string[]>()
     for (const game of games) {
-      if (!isCompleteDraft(game, drafts[game.id], games.length)) continue
+      if (!isCompleteDraft(game, drafts[game.id], maxConfidence)) continue
       const confidence = Number(drafts[game.id]?.confidence)
       const gameIds = usage.get(confidence) ?? []
       gameIds.push(game.id)
       usage.set(confidence, gameIds)
     }
     return usage
-  }, [drafts, games])
+  }, [drafts, games, maxConfidence])
   const confidenceConflicts = useMemo(
     () => Array.from(confidenceUsageByValue.entries()).filter(([, gameIds]) => gameIds.length > 1),
     [confidenceUsageByValue],
@@ -221,8 +239,8 @@ function GamesForm({
     [confidenceConflicts],
   )
   const pickedCount = useMemo(
-    () => games.filter((game) => isCompleteDraft(game, drafts[game.id], games.length)).length,
-    [drafts, games],
+    () => games.filter((game) => isCompleteDraft(game, drafts[game.id], maxConfidence)).length,
+    [drafts, games, maxConfidence],
   )
   const hasConflicts = confidenceConflicts.length > 0
   const saveMutation = useMutation({
@@ -275,7 +293,11 @@ function GamesForm({
       return
     }
 
-    const { submissions, voidedGameIds } = draftSavePayload(games, pendingSave.drafts)
+    const { submissions, voidedGameIds } = draftSavePayload(
+      games,
+      pendingSave.drafts,
+      maxConfidence,
+    )
 
     savingRef.current = true
     try {
@@ -400,14 +422,18 @@ function GamesForm({
             {week.status} season {week.season}
           </p>
           <h1 className="mt-2 text-3xl font-black tracking-tight text-primary dark:text-night-ink">
-            Week {week.weekNumber} picks
+            {roundLabel} picks
           </h1>
         </div>
         <div className="text-right text-sm text-slate-600 dark:text-night-text">
-          <p>Use each confidence value from 1 to {games.length} once.</p>
-          {(week.locksAt || isLocked) && (
-            <p className={isLocked ? 'font-bold text-danger' : 'font-semibold text-accent'}>
-              {isLocked
+          <p>
+            {isPlayoff
+              ? `Use each value from 1 to ${maxConfidence} once across the playoffs.`
+              : `Use each confidence value from 1 to ${games.length} once.`}
+          </p>
+          {(week.locksAt || isPastLock) && (
+            <p className={isPastLock ? 'font-bold text-danger' : 'font-semibold text-accent'}>
+              {isPastLock
                 ? 'Picks locked'
                 : week.locksAt
                   ? `Locks ${formatDeadline(week.locksAt)}`
@@ -418,7 +444,16 @@ function GamesForm({
         </div>
       </div>
 
-      {isLocked && (
+      {outReason && (
+        <div className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3">
+          <p className="text-sm font-semibold text-danger">
+            You&apos;re out of the playoff pool: {outReason}. Only members who play every round can
+            finish in the top three.
+          </p>
+        </div>
+      )}
+
+      {isPastLock && (
         <div className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3">
           <p className="text-sm font-semibold text-danger">
             The earliest game has started. This week&apos;s picks are read-only. See everyone&apos;s
@@ -477,7 +512,7 @@ function GamesForm({
             {requiresGuess && !isLocked && (
               <div className="grid grid-cols-2 gap-2 text-xs font-semibold sm:text-sm md:grid-cols-1">
                 <label className="block">
-                  Monday Night total points
+                  {tiebreakGame} total points
                   <input
                     type="number"
                     inputMode="numeric"
@@ -490,7 +525,7 @@ function GamesForm({
                   />
                 </label>
                 <label className="block">
-                  Monday Night total offense (yards)
+                  {tiebreakGame} total offense (yards)
                   <input
                     type="number"
                     inputMode="numeric"
@@ -511,6 +546,18 @@ function GamesForm({
               {confidenceValues.map((value) => {
                 const usedBy = confidenceUsageByValue.get(value) ?? []
                 const isConflict = usedBy.length > 1
+                if (usedInEarlierRounds.has(value) && usedBy.length === 0)
+                  return (
+                    <span
+                      key={value}
+                      role="listitem"
+                      aria-label={`Confidence ${value} used in an earlier round`}
+                      title="Used in an earlier round"
+                      className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md border border-dashed border-slate-300 px-1.5 text-xs font-bold text-ink-muted line-through opacity-60 dark:border-night-line-strong dark:text-night-faint"
+                    >
+                      {value}
+                    </span>
+                  )
                 return (
                   <span
                     key={value}
@@ -620,7 +667,7 @@ function GamesForm({
           {games.map((game) => {
             const draft = drafts[game.id] ?? { team: '', confidence: '' }
             const selectedConfidence = Number(draft.confidence)
-            const isPicked = isCompleteDraft(game, draft, games.length)
+            const isPicked = isCompleteDraft(game, draft, maxConfidence)
             const isConflicting = conflictingGameIds.has(game.id)
             const isChoosing = !isLocked && openChooserId === game.id
             const matchup = `${game.awayTeam} at ${game.homeTeam}`
@@ -744,21 +791,25 @@ function GamesForm({
                               confidenceUsageByValue
                                 .get(value)
                                 ?.some((gameId) => gameId !== game.id) ?? false
+                            const isUsedEarlier = usedInEarlierRounds.has(value) && !isSelected
                             return (
                               <button
                                 key={value}
                                 type="button"
                                 aria-pressed={isSelected}
-                                aria-label={`${value}${isUsedElsewhere ? ' already used' : ''}`}
+                                disabled={isUsedEarlier}
+                                aria-label={`${value}${isUsedEarlier ? ' used in an earlier round' : isUsedElsewhere ? ' already used' : ''}`}
                                 title={
-                                  isUsedElsewhere
-                                    ? 'This confidence value is already used.'
-                                    : undefined
+                                  isUsedEarlier
+                                    ? 'Used in an earlier round.'
+                                    : isUsedElsewhere
+                                      ? 'This confidence value is already used.'
+                                      : undefined
                                 }
                                 onClick={() =>
                                   chooseConfidence(game.id, isSelected ? '' : String(value))
                                 }
-                                className={`h-11 w-full rounded-lg border text-sm font-bold transition-colors duration-150 ${isSelected ? 'border-gold bg-gold text-white shadow-sm' : isUsedElsewhere ? 'border-gold/60 bg-gold/10 text-gold hover:bg-gold/20' : 'border-slate-300 bg-white text-ink hover:border-gold hover:bg-gold/10 dark:border-night-line-strong dark:bg-night-page dark:text-night-ink-soft'}`}
+                                className={`h-11 w-full rounded-lg border text-sm font-bold transition-colors duration-150 ${isSelected ? 'border-gold bg-gold text-white shadow-sm' : isUsedEarlier ? 'cursor-not-allowed border-dashed border-slate-300 bg-surface-muted text-ink-muted line-through opacity-60 dark:border-night-line-strong dark:bg-night-page dark:text-night-faint' : isUsedElsewhere ? 'border-gold/60 bg-gold/10 text-gold hover:bg-gold/20' : 'border-slate-300 bg-white text-ink hover:border-gold hover:bg-gold/10 dark:border-night-line-strong dark:bg-night-page dark:text-night-ink-soft'}`}
                               >
                                 {value}
                               </button>
@@ -887,7 +938,7 @@ export function PicksPage() {
     return (
       <div className="animate-fade-in space-y-2">
         <h1 className="text-3xl font-black text-primary dark:text-night-ink">
-          Week {week.weekNumber}
+          {weekLabel(week.weekNumber)}
         </h1>
         <p className="text-slate-600 dark:text-night-text">No games are scheduled for this week.</p>
       </div>

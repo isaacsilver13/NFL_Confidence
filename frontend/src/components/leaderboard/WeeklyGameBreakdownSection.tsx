@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { fetchPickBreakdown } from '@/api/leaderboard'
 import { fetchStartedWeeks } from '@/api/nfl'
 import { WeeklyPickBreakdown } from '@/components/leaderboard/WeeklyPickBreakdown'
+import { weekLabel } from '@/features/nfl/weekLabel'
 
 const mutedText = 'text-sm text-ink-muted dark:text-night-muted'
 
@@ -45,7 +46,7 @@ export function WeeklyGameBreakdownSection() {
             >
               {weekNumbers.map((weekNumber) => (
                 <option key={weekNumber} value={weekNumber}>
-                  Week {weekNumber}
+                  {weekLabel(weekNumber)}
                 </option>
               ))}
             </select>
@@ -67,7 +68,7 @@ export function WeeklyGameBreakdownSection() {
       )}
       {!isPending && !breakdownQuery.error && selectedWeek !== undefined && !weekBreakdown && (
         <p className={mutedText}>
-          Pick breakdown isn&apos;t available until Week {selectedWeek} is locked.
+          Pick breakdown isn&apos;t available until {weekLabel(selectedWeek)} is locked.
         </p>
       )}
       {weekBreakdown && <WeeklyPickBreakdown games={weekBreakdown.games} />}

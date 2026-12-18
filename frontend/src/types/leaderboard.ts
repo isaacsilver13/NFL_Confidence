@@ -27,6 +27,45 @@ export interface LeaderboardMember {
 export interface CompletedWeek {
   weekNumber: number
   seasonNumber: number
+  label?: string
+  isPlayoff?: boolean
+}
+
+export interface PlayoffRound {
+  weekNumber: number
+  label: string
+  gameCount: number
+  isImported: boolean
+  isLocked: boolean
+  isComplete: boolean
+}
+
+export interface PlayoffMember {
+  rank: number | null
+  memberId: string
+  memberName: string
+  totalPoints: number
+  correctPicks: number
+  incorrectPicks: number
+  maxPointsPossible: number
+  valuesUsed: number[]
+  isEligible: boolean
+  outReason: string | null
+  payoutCents: number
+}
+
+export interface PlayoffStandings {
+  season: number
+  totalGames: number
+  maxPoints: number
+  entryCount: number
+  potCents: number
+  firstPlaceCents: number
+  secondPlaceCents: number
+  thirdPlaceCents: number
+  isFinal: boolean
+  rounds: PlayoffRound[]
+  standings: PlayoffMember[]
 }
 
 export interface GameLabel {
@@ -36,10 +75,7 @@ export interface GameLabel {
 }
 
 export interface WeeklyLeaderboard {
-  week: {
-    weekNumber: number
-    seasonNumber: number
-  }
+  week: CompletedWeek
   standings: LeaderboardMember[]
   nightGames: GameLabel[]
   picksRevealed: boolean

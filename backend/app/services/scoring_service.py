@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
 from app.core.exceptions import NotFoundError
+from app.core.playoffs import LAST_REGULAR_SEASON_WEEK, SUPER_BOWL_WEEK, is_playoff_week
 from app.models.enums import GameStatus, WeekStatus
 from app.models.league import League
 from app.models.league_member import LeagueMember
@@ -38,17 +39,32 @@ def monday_night_game(games: list[NflGame]) -> NflGame | None:
     return max(mondays, key=lambda g: g.kickoff_time) if mondays else None
 
 
+def tiebreak_game(week_number: int, games: list[NflGame]) -> NflGame | None:
+    """The game members guess total points and yards for, used to break ties.
+
+    In the regular season it is the week's Monday Night game. In the playoffs only the
+    Super Bowl takes a guess; it breaks ties for the playoffs as a whole.
+    """
+    if is_playoff_week(week_number):
+        if week_number != SUPER_BOWL_WEEK or not games:
+            return None
+        return max(games, key=lambda g: g.kickoff_time)
+    return monday_night_game(games)
+
+
 def mnf_distances(
     db: Session, *, week_id: uuid.UUID, games: list[NflGame] | None = None
 ) -> dict[uuid.UUID, tuple[int, int]]:
-    """Each member's (points, yards) distance from their Monday Night guesses to the real totals.
+    """Each member's (points, yards) distance from their tie-break guesses to the real totals.
 
-    Empty until that game is final. Until total offense is fetched, yards distance is 0 for
-    everyone who guessed, so only the points distance separates them.
+    The guess is on the Monday Night game, or on the Super Bowl in the playoffs (see
+    `tiebreak_game`). Empty until that game is final. Until total offense is fetched, yards
+    distance is 0 for everyone who guessed, so only the points distance separates them.
     """
     if games is None:
         games = list(db.execute(select(NflGame).where(NflGame.week_id == week_id)).scalars())
-    game = monday_night_game(games)
+    week = db.get(NflWeek, week_id)
+    game = tiebreak_game(week.week_number, games) if week is not None else None
     if (
         game is None
         or game.game_status != GameStatus.FINAL
@@ -249,6 +265,8 @@ def score_week(db: Session, *, league: League, week_id: uuid.UUID) -> int:
                 WeeklyResult.league_id == league.id,
                 NflWeek.season == league.season,
                 NflWeek.status == WeekStatus.COMPLETE,
+                # Playoff rounds have their own standings; season totals are weeks 1-18.
+                NflWeek.week_number <= LAST_REGULAR_SEASON_WEEK,
             )
         )
         .scalars()

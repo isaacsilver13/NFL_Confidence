@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/Button'
 import { SortableTh } from '@/components/ui/SortableTable'
 import { useTableSort } from '@/components/ui/useTableSort'
 import type { GameLabel, LeaderboardMember, MemberGamePick } from '@/types/leaderboard'
+import { isPlayoffWeek, weekLabel } from '@/features/nfl/weekLabel'
 
 interface WeekOption {
   weekNumber: number
@@ -225,11 +226,16 @@ export function LeaderboardPage({
     staleTime: 60_000,
     refetchInterval: 60_000,
   })
+  // A playoff round has no winner of its own, so the top-3 tools only apply to regular weeks.
+  const isPlayoffRound = isPlayoffWeek(selectedWeek)
   const canShowOutcomeScenarios =
+    !isPlayoffRound &&
     selectedWeek === currentWeekQuery.data?.weekNumber &&
     query.data?.outcomeScenariosAvailable === true
   const canShowWhatIf =
-    selectedWeek === currentWeekQuery.data?.weekNumber && query.data?.picksRevealed === true
+    !isPlayoffRound &&
+    selectedWeek === currentWeekQuery.data?.weekNumber &&
+    query.data?.picksRevealed === true
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -270,7 +276,7 @@ export function LeaderboardPage({
             >
               {weekOptions.map(({ weekNumber, isCurrent }) => (
                 <option key={weekNumber} value={weekNumber}>
-                  Week {weekNumber}
+                  {weekLabel(weekNumber)}
                   {isCurrent ? ' — Live' : ''}
                 </option>
               ))}
@@ -306,15 +312,21 @@ export function LeaderboardPage({
       {query.error && (
         <p className="text-danger" role="alert">
           {query.error instanceof ApiError && query.error.status === 404
-            ? `Week ${selectedWeek ?? ''} has no completed results.`
+            ? `${weekLabel(selectedWeek)} has no completed results.`
             : 'Could not load the weekly leaderboard.'}
         </p>
       )}
       {query.data && query.data.standings.length === 0 && (
         <p className="text-slate-600 dark:text-night-text">No completed results for this week.</p>
       )}
+      {isPlayoffRound && (
+        <p className="text-sm text-slate-600 dark:text-night-text">
+          These are this round&apos;s results. There&apos;s no round winner: the playoff top 3 is
+          decided across all four rounds, under Standings.
+        </p>
+      )}
       {selectedWeek !== undefined && <ScoreFeed week={selectedWeek} />}
-      {query.data?.impactfulGames && query.data.impactfulGames.length > 0 && (
+      {!isPlayoffRound && query.data?.impactfulGames && query.data.impactfulGames.length > 0 && (
         <section
           aria-labelledby="impactful-games-heading"
           className="rounded-2xl border border-slate-200 bg-surface p-4 shadow-sm dark:border-night-line dark:bg-night-card"

@@ -15,8 +15,8 @@ from app.models.league_member import LeagueMember
 from app.models.nfl_week import NflWeek
 from app.models.user import User
 from app.repositories import nfl_game_repository, nfl_week_repository
-from app.schemas.leaderboard import WhatIfRequest
-from app.services import leaderboard_service
+from app.schemas.leaderboard import WeekLabelRead, WhatIfRequest
+from app.services import leaderboard_service, playoff_service
 
 router = APIRouter(prefix="/leaderboard", tags=["leaderboard"])
 
@@ -42,7 +42,9 @@ def get_completed_weeks(
 
     return success(
         [
-            {"weekNumber": week.week_number, "seasonNumber": week.season}
+            WeekLabelRead(week_number=week.week_number, season_number=week.season).model_dump(
+                by_alias=True
+            )
             for week in weeks
             if is_listed(week)
         ]
@@ -51,7 +53,7 @@ def get_completed_weeks(
 
 @router.get("/week")
 def get_weekly_leaderboard(
-    week: int | None = Query(None, ge=1, le=18),
+    week: int | None = Query(None, ge=1, le=22),
     league_member: tuple[League, LeagueMember] = Depends(get_active_league_member),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -96,6 +98,16 @@ def get_season_standings(
 ) -> dict:
     league, member = league_member
     result = leaderboard_service.get_season_standings(db, league=league, season=season)
+    return success(result.model_dump(mode="json", by_alias=True))
+
+
+@router.get("/playoffs")
+def get_playoff_standings(
+    league_member: tuple[League, LeagueMember] = Depends(get_active_league_member),
+    db: Session = Depends(get_db),
+) -> dict:
+    league, member = league_member
+    result = playoff_service.get_playoff_standings(db, league=league)
     return success(result.model_dump(mode="json", by_alias=True))
 
 

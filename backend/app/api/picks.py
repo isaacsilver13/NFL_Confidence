@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_active_league_member, get_current_user
+from app.core.playoffs import confidence_max, is_playoff_week
 from app.core.responses import success
 from app.db.session import get_db
 from app.models.league import League
@@ -192,11 +193,25 @@ def get_current_card(
         db, user=current_user, week_number=week.week_number
     )
     guess = picks_service.get_mnf_guess(db, user=current_user, week_id=week.id)
+    is_playoff = is_playoff_week(week.week_number)
     submission_data = WeekSubmissionRead(
         submitted_at=submission.submitted_at if submission else None,
-        requires_mnf_guess=scoring_service.monday_night_game(games) is not None,
+        requires_mnf_guess=scoring_service.tiebreak_game(week.week_number, games) is not None,
         mnf_guess_points=guess.points if guess else None,
         mnf_guess_yards=guess.yards if guess else None,
+        confidence_max=confidence_max(week.week_number, len(games)),
+        used_confidences=(
+            sorted(
+                picks_service.used_playoff_confidences(
+                    db, user_id=current_user.id, season=week.season, exclude_week_id=week.id
+                )
+            )
+            if is_playoff
+            else []
+        ),
+        playoff_out_reason=picks_service.playoff_out_reason_for(
+            db, user_id=current_user.id, season=week.season, week_number=week.week_number
+        ),
     ).model_dump(by_alias=True)
 
     return success(

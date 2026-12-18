@@ -6,6 +6,7 @@ import { ApiError } from '@/api/client'
 import { fetchCompletedWeeks, fetchPickHistory } from '@/api/nfl'
 import { WeekRecap } from '@/components/nfl/WeekRecap'
 import type { HistoricalPick, HistoricalWeek, PickOutcome } from '@/types/nfl'
+import { shortWeekLabel, weekLabel } from '@/features/nfl/weekLabel'
 
 const OUTCOME_LABELS: Record<PickOutcome, string> = {
   correct: 'Correct',
@@ -337,7 +338,9 @@ function SeasonStats({
               key={week.weekNumber}
               className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[4rem_1fr_auto_4rem]"
             >
-              <span className="whitespace-nowrap font-bold sm:w-16">Week {week.weekNumber}</span>
+              <span className="whitespace-nowrap font-bold sm:w-16">
+                {shortWeekLabel(week.weekNumber)}
+              </span>
               <div
                 className="col-span-3 row-start-2 h-3 min-w-0 overflow-hidden rounded-full bg-surface-muted dark:bg-night-hover sm:col-span-1 sm:row-start-auto"
                 role="img"
@@ -510,7 +513,7 @@ export function ProfilePage() {
               >
                 {availableWeeks.map((week) => (
                   <option key={week.weekNumber} value={week.weekNumber}>
-                    Week {week.weekNumber}
+                    {weekLabel(week.weekNumber)}
                   </option>
                 ))}
               </select>
@@ -519,7 +522,7 @@ export function ProfilePage() {
               id={`history-week-${selectedWeek.weekNumber}`}
               className="text-xl font-black text-primary dark:text-night-ink"
             >
-              Week {selectedWeek.weekNumber}
+              {weekLabel(selectedWeek.weekNumber)}
             </h2>
           </div>
           <WeekRecap key={selectedWeek.weekNumber} picks={selectedWeek.picks} />

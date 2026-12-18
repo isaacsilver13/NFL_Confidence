@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from app.core.playoffs import is_playoff_week
 from app.integrations.espn import EspnGame
 
 GAMES_URL = "https://github.com/nflverse/nflverse-data/releases/download/schedules/games.csv"
@@ -30,6 +31,8 @@ _KICKOFF_TZ = ZoneInfo("America/New_York")
 _TEAM_CODES = {"LA": "LAR", "WAS": "WSH"}
 # A `result` filled sooner than this after kickoff means nflverse marked a game final mid-play.
 _MIN_GAME = timedelta(minutes=135)
+# nflverse `game_type` for the four playoff rounds (weeks 19-22).
+_PLAYOFF_GAME_TYPES = {"WC", "DIV", "CON", "SB"}
 logger = logging.getLogger(__name__)
 _cache: dict[str, tuple[float, list[dict[str, str]]]] = {}
 
@@ -85,7 +88,11 @@ def _spread(row: dict[str, str], away: str, home: str) -> tuple[str | None, floa
 
 
 def _records(season_rows: list[dict[str, str]]) -> dict[str, tuple[str, str]]:
-    """game_id -> (away, home) record entering that game, from the season's finished games."""
+    """game_id -> (away, home) record entering that game, from the season's finished games.
+
+    Only regular season rows are counted. A playoff game shows each team's final regular
+    season record, the way the playoff seeding lists it.
+    """
     standing: dict[str, list[int]] = {}
     out: dict[str, tuple[str, str]] = {}
 
@@ -93,7 +100,8 @@ def _records(season_rows: list[dict[str, str]]) -> dict[str, tuple[str, str]]:
         w, loss, t = standing.get(team, [0, 0, 0])
         return f"{w}-{loss}-{t}" if t else f"{w}-{loss}"
 
-    for row in sorted(season_rows, key=lambda r: (r["gameday"], r["gametime"])):
+    regular = [r for r in season_rows if r["game_type"] == "REG"]
+    for row in sorted(regular, key=lambda r: (r["gameday"], r["gametime"])):
         away, home = row["away_team"], row["home_team"]
         out[row["game_id"]] = (fmt(away), fmt(home))
         a, h = _score(row["away_score"]), _score(row["home_score"])
@@ -102,6 +110,9 @@ def _records(season_rows: list[dict[str, str]]) -> dict[str, tuple[str, str]]:
         for team, mine, theirs in ((away, a, h), (home, h, a)):
             record = standing.setdefault(team, [0, 0, 0])
             record[0 if mine > theirs else 1 if mine < theirs else 2] += 1
+    for row in season_rows:
+        if row["game_type"] != "REG":
+            out[row["game_id"]] = (fmt(row["away_team"]), fmt(row["home_team"]))
     return out
 
 
@@ -113,16 +124,21 @@ def fetch_schedule(
     now: datetime | None = None,
 ) -> list[EspnGame]:
     now = now or datetime.now(timezone.utc)
+    game_types = {"REG"} | (_PLAYOFF_GAME_TYPES if is_playoff_week(week_number) else set())
     season_rows = [
         r
         for r in _rows(GAMES_URL, client)
-        if r["season"] == str(season) and r["game_type"] == "REG"
+        if r["season"] == str(season) and r["game_type"] in {"REG", *_PLAYOFF_GAME_TYPES}
     ]
     records = _records(season_rows)
     games: list[EspnGame] = []
     for row in season_rows:
         if row["week"] != str(week_number) or not row.get("espn"):
             continue
+        if row["game_type"] not in game_types:
+            continue
+        if not row["away_team"] or not row["home_team"]:
+            continue  # a playoff matchup that isn't set yet
         away_score, home_score = _score(row["away_score"]), _score(row["home_score"])
         away, home = _code(row["away_team"]), _code(row["home_team"])
         try:

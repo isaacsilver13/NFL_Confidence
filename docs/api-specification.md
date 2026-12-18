@@ -249,6 +249,9 @@ Request body
 
 The response reports `voidedPickCount` and `affectedMemberCount`.
 
+For a playoff week, payment is the one playoff buy-in recorded on the Wild Card week,
+and voiding an unpaid member voids all of their playoff picks.
+
 ---
 
 ## POST /league/invite
@@ -421,6 +424,11 @@ Game not locked.
 
 Selected team must be playing.
 
+Playoff rounds (weeks 19 to 22: Wild Card, Divisional, Conference Championships,
+Super Bowl) take values from 1 to 13, and each value can be used once across all
+four rounds. A member who missed an earlier round, or whose playoff picks were
+voided after a round locked, is out of the playoff pool and can't save picks.
+
 Response
 
 200
@@ -491,6 +499,22 @@ Total Points
 Weekly Wins
 
 Average Points
+
+Counts regular season weeks (1 to 18) only.
+
+---
+
+## GET /leaderboard/playoffs
+
+The playoff pool: one result across the four playoff rounds (13 games, values 1 to 13
+each used once). 404 until the Wild Card round's games are imported.
+
+Returns the rounds and their status, the entry count (members with a Wild Card entry),
+the pot and its prize split (one $10 buy-in for the playoffs), and the standings once
+the Wild Card round locks. Eligible members are ranked by points, then correct picks,
+then the lowest missed value, then the Super Bowl guess. Members who missed a round or
+had picks voided are listed after them with no rank and the reason. Payouts show once
+the Super Bowl round is complete. A round has no winner of its own.
 
 ---
 

@@ -10,6 +10,7 @@ import { fetchWeeklyLeaderboard, fetchSeasonStandings } from '@/api/leaderboard'
 import { fetchCurrentPicksCard, fetchSessionBootstrap } from '@/api/session'
 import { Button } from '@/components/ui/Button'
 import { AccordionSection } from '@/components/ui/AccordionSection'
+import { isPlayoffWeek, weekLabel } from '@/features/nfl/weekLabel'
 
 const WeeklyGameBreakdownSection = lazy(() =>
   import('@/components/leaderboard/WeeklyGameBreakdownSection').then((module) => ({
@@ -175,7 +176,7 @@ function DashboardSections({
       picksQuery.data
         ? `${currentPickCount ?? 0} of ${currentGameCount} picked this week`
         : historyQuery.data?.weeks.at(-1)
-          ? `Last reviewed: Week ${historyQuery.data.weeks.at(-1)?.weekNumber}`
+          ? `Last reviewed: ${weekLabel(historyQuery.data.weeks.at(-1)?.weekNumber)}`
           : undefined,
       'Review your current and completed-week picks',
     ),
@@ -349,7 +350,7 @@ function LeaguePot() {
   return (
     <div className="mt-5 border-t border-white/15 pt-4">
       <p className="text-xs font-bold uppercase tracking-[0.16em] text-sky dark:text-accent">
-        League pot
+        {isPlayoffWeek(pot.weekNumber) ? 'Playoff pot' : 'League pot'}
       </p>
       <p className="mt-1 text-2xl font-black">{formatCents(pot.potCents)}</p>
       <div className="mt-2 flex flex-wrap gap-4 text-sm">

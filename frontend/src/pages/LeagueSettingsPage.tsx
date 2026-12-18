@@ -32,6 +32,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { SortableTh } from '@/components/ui/SortableTable'
 import { useTableSort } from '@/components/ui/useTableSort'
 import type { LeagueMember, MemberSubmissionStatus } from '@/types/league'
+import { weekLabel } from '@/features/nfl/weekLabel'
 
 function SectionLoader() {
   return (
@@ -241,7 +242,7 @@ function WeeklyStatus() {
           >
             {weeks?.map((week) => (
               <option key={week.id} value={week.weekNumber}>
-                Week {week.weekNumber}
+                {weekLabel(week.weekNumber)}
               </option>
             ))}
           </select>

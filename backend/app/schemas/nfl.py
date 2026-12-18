@@ -3,8 +3,9 @@
 import uuid
 from datetime import datetime
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from app.core.playoffs import is_playoff_week, week_label
 from app.schemas.base import CamelModel
 
 
@@ -17,6 +18,14 @@ class WeekRead(CamelModel):
     status: str
     locks_at: datetime | None = None
     is_locked: bool = False
+    label: str = ""
+    is_playoff: bool = False
+
+    @model_validator(mode="after")
+    def _fill_label(self) -> "WeekRead":
+        self.label = week_label(self.week_number)
+        self.is_playoff = is_playoff_week(self.week_number)
+        return self
 
 
 class LastRefreshedRead(CamelModel):
@@ -106,6 +115,12 @@ class WeekSubmissionRead(CamelModel):
     requires_mnf_guess: bool = False
     mnf_guess_points: int | None = None
     mnf_guess_yards: int | None = None
+    # Highest confidence value allowed: the game count, or 13 across the playoffs.
+    confidence_max: int | None = None
+    # Playoffs only: values this member already used in earlier rounds.
+    used_confidences: list[int] = Field(default_factory=list)
+    # Playoffs only: why this member is out of the playoff pool, if they are.
+    playoff_out_reason: str | None = None
 
 
 class MemberPicksRead(CamelModel):

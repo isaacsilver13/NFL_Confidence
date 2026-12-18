@@ -4,6 +4,7 @@ import { ApiError } from '@/api/client'
 import { fetchWeeklyOutcomeScenarios } from '@/api/leaderboard'
 import { Button } from '@/components/ui/Button'
 import type { OutcomeScenario, OutcomeScenarios } from '@/types/leaderboard'
+import { weekLabel } from '@/features/nfl/weekLabel'
 
 function placeNames(names: string[]): string {
   return names.length > 0 ? names.join(', ') : '—'
@@ -87,7 +88,7 @@ export function OutcomeScenariosModal({ week, onClose }: { week: number; onClose
               id="outcome-scenarios-title"
               className="text-lg font-black text-primary dark:text-night-ink"
             >
-              Possible finishes — Week {week}
+              Possible finishes — {weekLabel(week)}
             </h2>
             {data && (
               <p className="mt-1 text-sm text-ink-muted dark:text-night-muted">

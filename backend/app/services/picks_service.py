@@ -8,6 +8,13 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError, ValidationError
+from app.core.playoffs import (
+    PLAYOFF_GAME_COUNT,
+    PLAYOFF_WEEKS,
+    confidence_max,
+    is_playoff_week,
+    week_label,
+)
 from app.models.league import League
 from app.models.league_member import LeagueMember
 from app.models.mnf_guess import MnfGuess
@@ -145,8 +152,9 @@ def create_picks(
     if submitted_game_id_set & voided_game_id_set:
         raise ValidationError("A game cannot be submitted and voided in the same request.")
 
-    if not all(1 <= c <= len(games) for c in submitted_confidences):
-        raise ValidationError(f"Confidence values must be between 1 and {len(games)}.")
+    max_value = confidence_max(week.week_number, len(games))
+    if not all(1 <= c <= max_value for c in submitted_confidences):
+        raise ValidationError(f"Confidence values must be between 1 and {max_value}.")
 
     # Check week-level lock: ALL picks lock when earliest game (first kickoff) occurs
     now = datetime.now(timezone.utc)
@@ -188,6 +196,8 @@ def create_picks(
         raise ValidationError(
             "Confidence values must be unique across all your picks (locked and submitted)."
         )
+    if is_playoff_week(week.week_number):
+        _check_playoff_card(db, user=user, week=week, confidences=all_confidences, now=now)
 
     # Validate team choices
     for submission in submissions:
@@ -278,10 +288,11 @@ def submit_picks(
         mnf_guess_repository.upsert(
             db, user_id=user.id, week_id=week.id, points=mnf_guess_points, yards=mnf_guess_yards
         )
-    if scoring_service.monday_night_game(games) is not None and (
+    if scoring_service.tiebreak_game(week.week_number, games) is not None and (
         mnf_guess_repository.get(db, user_id=user.id, week_id=week.id) is None
     ):
-        raise ValidationError("Enter your Monday Night total points and total offense guesses.")
+        game_name = "Super Bowl" if is_playoff_week(week.week_number) else "Monday Night"
+        raise ValidationError(f"Enter your {game_name} total points and total offense guesses.")
 
     picks = pick_repository.list_by_user_and_week(db, user_id=user.id, week_id=week.id)
     active_picks = [pick for pick in picks if pick.voided_at is None]
@@ -289,7 +300,15 @@ def submit_picks(
         raise ValidationError(f"Submit requires a pick for all {len(games)} games.")
 
     confidence_values = sorted(pick.confidence_value for pick in active_picks)
-    if confidence_values != list(range(1, len(games) + 1)):
+    if is_playoff_week(week.week_number):
+        if len(set(confidence_values)) != len(confidence_values) or not all(
+            1 <= value <= PLAYOFF_GAME_COUNT for value in confidence_values
+        ):
+            raise ValidationError(
+                f"Use a different value from 1 to {PLAYOFF_GAME_COUNT} on each game."
+            )
+        _check_playoff_card(db, user=user, week=week, confidences=confidence_values, now=now)
+    elif confidence_values != list(range(1, len(games) + 1)):
         raise ValidationError(
             f"Confidence values must use each value from 1 to {len(games)} exactly once."
         )
@@ -307,10 +326,15 @@ def list_complete_card_user_ids(db: Session, *, week_id: uuid.UUID) -> set[uuid.
     as submitted even if they never pressed Submit.
     """
     games = nfl_game_repository.get_by_week_id(db, week_id)
+    week = db.get(NflWeek, week_id)
+    week_number = week.week_number if week is not None else 0
     complete = pick_repository.list_complete_user_ids_for_week(
-        db, week_id=week_id, game_count=len(games)
+        db,
+        week_id=week_id,
+        game_count=len(games),
+        max_value=PLAYOFF_GAME_COUNT if is_playoff_week(week_number) else None,
     )
-    if scoring_service.monday_night_game(games) is None:
+    if scoring_service.tiebreak_game(week_number, games) is None:
         return complete
     # The Monday Night guesses count as one more pick: no guesses, no complete card.
     guessed = {guess.user_id for guess in mnf_guess_repository.list_by_week(db, week_id=week_id)}
@@ -406,3 +430,124 @@ def list_submission_statuses(
         )
         for member in members
     ]
+
+
+def used_playoff_confidences(
+    db: Session, *, user_id: uuid.UUID, season: int, exclude_week_id: uuid.UUID | None = None
+) -> dict[int, int]:
+    """Confidence value -> playoff week number, for values this member has used in rounds
+    other than `exclude_week_id`. Voided picks don't hold a value."""
+    picks = pick_repository.list_active_in_weeks(
+        db,
+        season=season,
+        week_numbers=PLAYOFF_WEEKS,
+        user_id=user_id,
+        exclude_week_id=exclude_week_id,
+    )
+    return {pick.confidence_value: pick.game.week.week_number for pick in picks}
+
+
+def playoff_entrant_ids(
+    db: Session, *, week: NflWeek, locks_at: datetime | None = None
+) -> set[uuid.UUID]:
+    """Members with an entry in a playoff round: an official entry, or picks voided after it locked.
+
+    A member whose picks the commissioner voided still entered the round, so they stay in
+    the playoff standings (marked out) instead of disappearing from them.
+    """
+    if locks_at is None:
+        locks_at = min((game.kickoff_time for game in week.games), default=None)
+    voided_after_lock = {
+        pick.user_id
+        for pick in pick_repository.list_in_weeks(
+            db, season=week.season, week_numbers=(week.week_number,)
+        )
+        if pick.voided_at is not None and locks_at is not None and pick.voided_at >= locks_at
+    }
+    return list_submitted_user_ids(db, week_id=week.id) | voided_after_lock
+
+
+def playoff_out_reasons(
+    db: Session,
+    *,
+    season: int,
+    before_week_number: int | None = None,
+    now: datetime | None = None,
+) -> dict[uuid.UUID, str]:
+    """Members who are out of the playoff pool, with the reason, from rounds that have locked.
+
+    Missing a round (no complete card when it locked) puts a member out for the rest of the
+    playoffs, and so does a pick the commissioner voided after the round locked. Only rounds
+    before `before_week_number` count when it is given.
+    """
+    now = now or datetime.now(timezone.utc)
+    reasons: dict[uuid.UUID, str] = {}
+    weeks = [
+        week
+        for week in nfl_week_repository.list_by_season(db, season=season)
+        if is_playoff_week(week.week_number)
+        and (before_week_number is None or week.week_number < before_week_number)
+        and week.games
+    ]
+    locks_at = {week.id: min(game.kickoff_time for game in week.games) for week in weeks}
+    locked_weeks = [week for week in weeks if locks_at[week.id] <= now]
+    if not locked_weeks:
+        return reasons
+
+    for pick in pick_repository.list_in_weeks(
+        db, season=season, week_numbers=tuple(week.week_number for week in locked_weeks)
+    ):
+        week_id = pick.game.week_id
+        if pick.voided_at is not None and pick.voided_at >= locks_at[week_id]:
+            reasons.setdefault(pick.user_id, "Picks voided")
+
+    entrants: set[uuid.UUID] | None = None
+    for week in sorted(locked_weeks, key=lambda w: w.week_number):
+        submitted = playoff_entrant_ids(db, week=week, locks_at=locks_at[week.id])
+        if entrants is None:
+            entrants = set(submitted)
+        for user_id in entrants - submitted:
+            reasons.setdefault(user_id, f"Missed the {week_label(week.week_number)} round")
+    return reasons
+
+
+def playoff_out_reason_for(
+    db: Session, *, user_id: uuid.UUID, season: int, week_number: int
+) -> str | None:
+    """Why this member can't pick in this playoff round, or None if they can."""
+    if not is_playoff_week(week_number):
+        return None
+    reasons = playoff_out_reasons(db, season=season, before_week_number=week_number)
+    if user_id in reasons:
+        return reasons[user_id]
+    if week_number != PLAYOFF_WEEKS[0]:
+        first_round = nfl_week_repository.get_by_season_and_week(
+            db, season=season, week_number=PLAYOFF_WEEKS[0]
+        )
+        if first_round is None or user_id not in list_submitted_user_ids(
+            db, week_id=first_round.id
+        ):
+            return f"Missed the {week_label(PLAYOFF_WEEKS[0])} round"
+    return None
+
+
+def _check_playoff_card(
+    db: Session, *, user: User, week: NflWeek, confidences: list[int], now: datetime
+) -> None:
+    """A playoff card may only use values not spent in earlier rounds, and only members
+    still in the playoff pool may pick."""
+    reason = playoff_out_reason_for(
+        db, user_id=user.id, season=week.season, week_number=week.week_number
+    )
+    if reason is not None:
+        raise ValidationError(f"You're out of the playoff pool: {reason.lower()}.")
+    used = used_playoff_confidences(
+        db, user_id=user.id, season=week.season, exclude_week_id=week.id
+    )
+    reused = sorted(value for value in set(confidences) if value in used)
+    if reused:
+        values = ", ".join(str(value) for value in reused)
+        raise ValidationError(
+            f"You already used {values} in an earlier round. Each value from 1 to "
+            f"{PLAYOFF_GAME_COUNT} can be used once across the playoffs."
+        )

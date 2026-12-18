@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { BarChart3 } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import { fetchSeasonStandings } from '@/api/leaderboard'
+import { PlayoffStandingsSection } from '@/components/leaderboard/PlayoffStandingsSection'
 import { SortableTh } from '@/components/ui/SortableTable'
 import { useTableSort } from '@/components/ui/useTableSort'
 import type { LeaderboardMember } from '@/types/leaderboard'
@@ -109,6 +110,8 @@ export function StandingsPage() {
           standings
         </h1>
       </div>
+
+      <PlayoffStandingsSection />
 
       {isLoading && (
         <p aria-live="polite" className="text-slate-600 dark:text-night-text">

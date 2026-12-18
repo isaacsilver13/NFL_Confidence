@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.core.config import get_settings
 from app.core.exceptions import NotFoundError, ValidationError
+from app.core.playoffs import LAST_REGULAR_SEASON_WEEK, is_playoff_week
 from app.models.enums import GameStatus, WeekStatus
 from app.models.league import League
 from app.models.league_member import LeagueMember
@@ -446,7 +447,12 @@ def get_weekly_leaderboard(
         user_ids={result.user_id for result in results if result.user_id is not None},
     )
     settled = sum(game.game_status in _TERMINAL_STATUSES for game in games)
-    if games and settled * 2 >= len(games):
+    if is_playoff_week(week.week_number):
+        # A playoff round is one part of the playoff standings: no round winner or prize.
+        for member in standings:
+            member.payout_cents = 0
+            member.is_eliminated = False
+    elif games and settled * 2 >= len(games):
         eliminated = _exact_eliminated_user_ids(results=results, games=games, picks=picks)
         for member in standings:
             member.is_eliminated = member.member_id in eliminated
@@ -608,6 +614,7 @@ def get_season_standings(
             WeeklyResult.league_id == league.id,
             NflWeek.season == target_season,
             NflWeek.status == WeekStatus.COMPLETE,
+            NflWeek.week_number <= LAST_REGULAR_SEASON_WEEK,
         )
         .group_by(WeeklyResult.user_id)
     ).all()

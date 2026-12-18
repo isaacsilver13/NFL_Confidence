@@ -267,6 +267,78 @@ describe('PicksPage', () => {
     expect(mockedSubmitPicks).toHaveBeenCalledWith(1, { mnfGuessPoints: 44, mnfGuessYards: 710 })
   })
 
+  it('offers values 1 to 13 in a playoff round and greys out those used in earlier rounds', async () => {
+    const user = userEvent.setup()
+    mockedFetchCurrentPicksCard.mockResolvedValue({
+      week: { ...week, weekNumber: 20, status: 'playoff', label: 'Divisional', isPlayoff: true },
+      games,
+      picks: [],
+      submission: {
+        submittedAt: null,
+        requiresMnfGuess: false,
+        confidenceMax: 13,
+        usedConfidences: [8, 9, 10, 11, 12, 13],
+        playoffOutReason: null,
+      },
+    })
+    renderPage()
+
+    expect(await screen.findByRole('heading', { name: 'Divisional picks' })).toBeInTheDocument()
+    expect(
+      screen.getByText('Use each value from 1 to 13 once across the playoffs.'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Confidence 13 used in an earlier round')).toBeInTheDocument()
+
+    const card = screen.getByTestId('pick-card-game-1')
+    await user.click(within(card).getByRole('button', { expanded: false }))
+    const chooser = within(card).getByRole('group', { name: /^Confidence for/ })
+    expect(within(chooser).getAllByRole('button')).toHaveLength(13)
+    expect(
+      within(chooser).getByRole('button', { name: '13 used in an earlier round' }),
+    ).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Chiefs' }))
+    await user.click(within(chooser).getByRole('button', { name: '7' }))
+    await waitFor(() => expect(mockedSavePicks).toHaveBeenCalled(), { timeout: 3000 })
+    expect(mockedSavePicks.mock.lastCall?.[0].picks).toEqual([
+      { gameId: 'game-1', team: 'KC', confidence: 7 },
+    ])
+  })
+
+  it('asks for the Super Bowl guess in the Super Bowl round', async () => {
+    mockedFetchCurrentPicksCard.mockResolvedValue({
+      week: { ...week, weekNumber: 22, status: 'super_bowl', label: 'Super Bowl', isPlayoff: true },
+      games: [games[0]],
+      picks: [],
+      submission: { submittedAt: null, requiresMnfGuess: true, confidenceMax: 13 },
+    })
+    renderPage()
+
+    expect(await screen.findByLabelText('Super Bowl total points')).toBeInTheDocument()
+    expect(screen.getByLabelText('Super Bowl total offense (yards)')).toBeInTheDocument()
+  })
+
+  it('shows a member who is out of the playoff pool a read-only round', async () => {
+    mockedFetchCurrentPicksCard.mockResolvedValue({
+      week: { ...week, weekNumber: 20, status: 'playoff', label: 'Divisional', isPlayoff: true },
+      games,
+      picks: [],
+      submission: {
+        submittedAt: null,
+        confidenceMax: 13,
+        usedConfidences: [],
+        playoffOutReason: 'Missed the Wild Card round',
+      },
+    })
+    renderPage()
+
+    expect(
+      await screen.findByText(/out of the playoff pool: Missed the Wild Card round/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/earliest game has started/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Submit picks' })).not.toBeInTheDocument()
+  })
+
   it('keeps Submit picks pinned in a sticky bar so it is always reachable', async () => {
     mockedFetchCurrentPicksCard.mockResolvedValue({
       week,
