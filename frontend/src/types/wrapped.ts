@@ -1,0 +1,87 @@
+// Season wrapped: a member's recap of the regular season (GET /leaderboard/wrapped).
+
+export interface WrappedStatus {
+  season: number
+  unlocked: boolean
+  canPreview: boolean
+  unlocksAfterWeek: number
+}
+
+export interface WrappedWeek {
+  weekNumber: number
+  points: number
+  weeklyRank: number | null
+  fieldSize: number
+  seasonRank: number | null
+  seasonFieldSize: number
+  poolAveragePoints: number
+  marginScore: number
+  cumulativeMarginScore: number
+  poolAverageMarginScore: number
+}
+
+export interface WrappedPick {
+  weekNumber: number
+  team: string
+  opponent: string
+  confidence: number
+  pickers: number
+  gamePickers: number
+}
+
+export interface WrappedTeam {
+  team: string
+  pickedFor: number
+  winsFor: number
+  lossesFor: number
+  pickedAgainst: number
+  winsAgainst: number
+  lossesAgainst: number
+  pointsEarned: number
+  pointsLost: number
+}
+
+export interface WrappedAward {
+  key: string
+  title: string
+  memberId: string
+  memberName: string
+  value: string
+}
+
+export interface Wrapped {
+  season: number
+  memberId: string
+  memberName: string
+  isPreview: boolean
+  lastWeekNumber: number
+  weeksPlayed: number
+  totalPoints: number
+  seasonRank: number | null
+  memberCount: number
+  correctPicks: number
+  incorrectPicks: number
+  averagePoints: number
+  poolAveragePoints: number
+  weeksAbovePoolAverage: number
+  weeklyWins: number
+  topThreeWeeks: number
+  bestWeek: WrappedWeek | null
+  weeks: WrappedWeek[]
+  lonelyHits: WrappedPick[]
+  lonelyHitCount: number
+  biggestMisses: WrappedPick[]
+  bigSwingHits: number
+  bigSwingPicks: number
+  poolBigSwingHitRate: number
+  marginScoreTotal: number
+  marginScoreRank: number | null
+  bestMarginWeek: WrappedWeek | null
+  worstMarginWeek: WrappedWeek | null
+  mostPickedTeam: WrappedTeam | null
+  bestTeam: WrappedTeam | null
+  worstTeam: WrappedTeam | null
+  teams: WrappedTeam[]
+  persona: { title: string; reason: string }
+  awards: WrappedAward[]
+}

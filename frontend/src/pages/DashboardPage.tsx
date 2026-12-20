@@ -1,13 +1,22 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { ArrowUpRight, CalendarDays, KeyRound, LoaderCircle, RefreshCw, Users } from 'lucide-react'
+import {
+  ArrowUpRight,
+  CalendarDays,
+  Gift,
+  KeyRound,
+  LoaderCircle,
+  RefreshCw,
+  Users,
+} from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { ApiError } from '@/api/client'
 import { trackSectionOpen } from '@/api/events'
 import { createLeague, fetchLeaguePot, joinLeagueWithCode, refreshLeagueData } from '@/api/league'
 import { fetchStartedWeeks, fetchPickHistory } from '@/api/nfl'
 import { fetchWeeklyLeaderboard, fetchSeasonStandings } from '@/api/leaderboard'
 import { fetchCurrentPicksCard, fetchSessionBootstrap } from '@/api/session'
+import { fetchWrappedStatus } from '@/api/wrapped'
 import { Button } from '@/components/ui/Button'
 import { AccordionSection } from '@/components/ui/AccordionSection'
 import { isPlayoffWeek, weekLabel } from '@/features/nfl/weekLabel'
@@ -371,6 +380,33 @@ function LeaguePot() {
   )
 }
 
+// Shown once the regular season is final, or to commissioners early as a preview.
+function WrappedBanner() {
+  const { data: status } = useQuery({
+    queryKey: ['wrapped', 'status'],
+    queryFn: fetchWrappedStatus,
+    retry: false,
+    staleTime: 10 * 60_000,
+  })
+  if (!status || !(status.unlocked || status.canPreview)) return null
+  return (
+    <Link
+      to="/wrapped"
+      className="flex items-center gap-4 rounded-2xl bg-[#F2C230] p-5 text-[#0B1F3A] shadow-sm transition hover:brightness-95"
+    >
+      <Gift className="h-8 w-8 shrink-0" aria-hidden="true" />
+      <span className="flex flex-col">
+        <span className="text-lg font-black">Your {status.season} season, wrapped</span>
+        <span className="text-sm">
+          {status.unlocked
+            ? 'Your best week, boldest calls and more.'
+            : `Commissioner preview. Members can open theirs after Week ${status.unlocksAfterWeek}.`}
+        </span>
+      </span>
+    </Link>
+  )
+}
+
 function DashboardHeader({ isCommissioner }: { isCommissioner: boolean }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -542,6 +578,7 @@ export function DashboardPage() {
           <LeaguePot />
         </div>
       )}
+      <WrappedBanner />
       <DashboardSections userId={user.id} currentWeekNumber={currentWeek?.weekNumber} />
     </div>
   )

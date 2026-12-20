@@ -1,0 +1,514 @@
+"""Season wrapped: a member's recap of the regular season, built from stored picks.
+
+Everything here is read-only and computed on request from picks, final game scores and
+weekly results; nothing new is stored. It covers the regular season only (weeks 1-18,
+scored final), because the playoffs are a separate pool.
+"""
+
+import uuid
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.exceptions import ForbiddenError, NotFoundError
+from app.core.playoffs import LAST_REGULAR_SEASON_WEEK
+from app.models.enums import GameStatus, LeagueRole, WeekStatus
+from app.models.league import League
+from app.models.league_member import LeagueMember
+from app.models.nfl_game import NflGame
+from app.models.nfl_week import NflWeek
+from app.models.pick import Pick
+from app.models.user import User
+from app.models.weekly_result import WeeklyResult
+from app.repositories import nfl_week_repository
+from app.schemas.wrapped import (
+    WrappedAwardRead,
+    WrappedPersonaRead,
+    WrappedPickRead,
+    WrappedRead,
+    WrappedStatusRead,
+    WrappedTeamRead,
+    WrappedWeekRead,
+)
+from app.services import picks_service
+
+# A winning pick counts as "lonely" when at most this share of the game's pickers made it.
+LONELY_SHARE = 0.25
+# ...and only on games enough members picked for the share to mean something.
+LONELY_MIN_GAME_PICKERS = 4
+# "Big swings" are each member's highest confidence values in a week.
+BIG_SWING_COUNT = 3
+# The big-swing award needs a fair sample.
+BIG_SWING_AWARD_MIN_PICKS = 15
+
+
+@dataclass
+class _ScoredPick:
+    user_id: uuid.UUID
+    week_number: int
+    game_id: uuid.UUID
+    team: str
+    opponent: str
+    confidence: int
+    # None when the game ended in a tie.
+    won: bool | None
+    margin: int
+
+    @property
+    def margin_score(self) -> int:
+        if self.won is None:
+            return 0
+        value = self.margin * self.confidence
+        return value if self.won else -value
+
+
+@dataclass
+class _MemberStats:
+    user_id: uuid.UUID
+    name: str
+    weeks: list[WrappedWeekRead] = field(default_factory=list)
+    picks: list[_ScoredPick] = field(default_factory=list)
+    weekly_wins: int = 0
+    top_three_weeks: int = 0
+    weeks_above_average: int = 0
+    lonely_hits: list[WrappedPickRead] = field(default_factory=list)
+    big_swing_hits: int = 0
+    big_swing_picks: int = 0
+    margin_total: int = 0
+    # Every scored point in the season, entered weeks or not, as the standings count them.
+    season_points: int = 0
+    season_rank: int | None = None
+    teams: dict[str, WrappedTeamRead] = field(default_factory=dict)
+
+    @property
+    def weeks_played(self) -> int:
+        return len(self.weeks)
+
+    @property
+    def played_points(self) -> int:
+        return sum(week.points for week in self.weeks)
+
+
+def _season_is_final(db: Session, season: int) -> bool:
+    week = nfl_week_repository.get_by_season_and_week(
+        db, season=season, week_number=LAST_REGULAR_SEASON_WEEK
+    )
+    return week is not None and week.status == WeekStatus.COMPLETE
+
+
+def get_status(db: Session, *, league: League, member: LeagueMember) -> WrappedStatusRead:
+    return WrappedStatusRead(
+        season=league.season,
+        unlocked=_season_is_final(db, league.season),
+        can_preview=member.role == LeagueRole.OWNER,
+        unlocks_after_week=LAST_REGULAR_SEASON_WEEK,
+    )
+
+
+def _competition_ranks(values: dict[uuid.UUID, int]) -> dict[uuid.UUID, int]:
+    """1, 2, 2, 4 style ranks, highest value first."""
+    ordered = sorted(values.values(), reverse=True)
+    return {user_id: ordered.index(value) + 1 for user_id, value in values.items()}
+
+
+def _team(stats: _MemberStats, team: str) -> WrappedTeamRead:
+    if team not in stats.teams:
+        stats.teams[team] = WrappedTeamRead(team=team)
+    return stats.teams[team]
+
+
+def _build_stats(
+    db: Session, league: League
+) -> tuple[list[NflWeek], dict[uuid.UUID, _MemberStats]]:
+    weeks = list(
+        db.execute(
+            select(NflWeek)
+            .where(
+                NflWeek.season == league.season,
+                NflWeek.status == WeekStatus.COMPLETE,
+                NflWeek.week_number <= LAST_REGULAR_SEASON_WEEK,
+            )
+            .order_by(NflWeek.week_number)
+        ).scalars()
+    )
+    if not weeks:
+        raise NotFoundError(f"Season {league.season} has no completed weeks yet.")
+    week_numbers = {week.id: week.week_number for week in weeks}
+
+    members = {
+        user_id: _MemberStats(user_id=user_id, name=name)
+        for user_id, name in db.execute(
+            select(LeagueMember.user_id, User.display_name)
+            .join(User, User.id == LeagueMember.user_id)
+            .where(LeagueMember.league_id == league.id)
+        ).all()
+    }
+
+    games = {
+        game.id: game
+        for game in db.execute(
+            select(NflGame).where(
+                NflGame.week_id.in_(week_numbers),
+                NflGame.game_status == GameStatus.FINAL,
+            )
+        ).scalars()
+    }
+    picks = db.execute(
+        select(Pick).where(
+            Pick.game_id.in_(games),
+            Pick.user_id.in_(members),
+            Pick.voided_at.is_(None),
+        )
+    ).scalars()
+    pickers: dict[tuple[uuid.UUID, str], int] = defaultdict(int)
+    game_pickers: dict[uuid.UUID, int] = defaultdict(int)
+    for row in picks:
+        game = games[row.game_id]
+        opponent = game.away_team if row.picked_team == game.home_team else game.home_team
+        margin = (
+            abs(game.home_score - game.away_score)
+            if game.home_score is not None and game.away_score is not None
+            else 0
+        )
+        won = None if game.is_tie else row.picked_team == game.winning_team
+        members[row.user_id].picks.append(
+            _ScoredPick(
+                user_id=row.user_id,
+                week_number=week_numbers[game.week_id],
+                game_id=game.id,
+                team=row.picked_team,
+                opponent=opponent,
+                confidence=row.confidence_value,
+                won=won,
+                margin=margin,
+            )
+        )
+        pickers[(game.id, row.picked_team)] += 1
+        game_pickers[game.id] += 1
+
+    results = {
+        (result.week_id, result.user_id): result
+        for result in db.execute(
+            select(WeeklyResult).where(
+                WeeklyResult.league_id == league.id,
+                WeeklyResult.week_id.in_(week_numbers),
+            )
+        ).scalars()
+    }
+
+    margin_by_week: dict[tuple[uuid.UUID, int], int] = defaultdict(int)
+    for stats in members.values():
+        for pick in stats.picks:
+            margin_by_week[(stats.user_id, pick.week_number)] += pick.margin_score
+
+    cumulative_points: dict[uuid.UUID, int] = defaultdict(int)
+    cumulative_margin: dict[uuid.UUID, int] = defaultdict(int)
+    joined: set[uuid.UUID] = set()
+    for week in weeks:
+        # A week counts as played only with an official entry, as in the standings.
+        entered = picks_service.list_submitted_user_ids(db, week_id=week.id) & members.keys()
+        for user_id in members:
+            result = results.get((week.id, user_id))
+            cumulative_points[user_id] += (result.total_points or 0) if result else 0
+            cumulative_margin[user_id] += margin_by_week[(user_id, week.week_number)]
+        joined |= entered
+        season_ranks = _competition_ranks({uid: cumulative_points[uid] for uid in joined})
+        points = {
+            uid: results[(week.id, uid)].total_points or 0
+            for uid in entered
+            if (week.id, uid) in results
+        }
+        if not points:
+            continue
+        pool_average = sum(points.values()) / len(points)
+        pool_margin = sum(margin_by_week[(uid, week.week_number)] for uid in points) / len(points)
+        for user_id, user_points in points.items():
+            result = results[(week.id, user_id)]
+            stats = members[user_id]
+            stats.weeks.append(
+                WrappedWeekRead(
+                    week_number=week.week_number,
+                    points=user_points,
+                    weekly_rank=result.weekly_rank,
+                    field_size=len(points),
+                    season_rank=season_ranks.get(user_id),
+                    season_field_size=len(joined),
+                    pool_average_points=round(pool_average, 1),
+                    margin_score=margin_by_week[(user_id, week.week_number)],
+                    cumulative_margin_score=cumulative_margin[user_id],
+                    pool_average_margin_score=round(pool_margin, 1),
+                )
+            )
+            if result.weekly_rank == 1:
+                stats.weekly_wins += 1
+            if result.weekly_rank is not None and result.weekly_rank <= 3:
+                stats.top_three_weeks += 1
+            if user_points > pool_average:
+                stats.weeks_above_average += 1
+
+    final_ranks = _competition_ranks({uid: cumulative_points[uid] for uid in joined})
+    for stats in members.values():
+        stats.season_points = cumulative_points[stats.user_id]
+        stats.season_rank = final_ranks.get(stats.user_id)
+        stats.margin_total = sum(pick.margin_score for pick in stats.picks)
+        by_week: dict[int, list[_ScoredPick]] = defaultdict(list)
+        for pick in stats.picks:
+            if pick.won is not None:
+                by_week[pick.week_number].append(pick)
+            share = pickers[(pick.game_id, pick.team)]
+            total = game_pickers[pick.game_id]
+            if pick.won and total >= LONELY_MIN_GAME_PICKERS and share / total <= LONELY_SHARE:
+                stats.lonely_hits.append(
+                    WrappedPickRead(
+                        week_number=pick.week_number,
+                        team=pick.team,
+                        opponent=pick.opponent,
+                        confidence=pick.confidence,
+                        pickers=share,
+                        game_pickers=total,
+                    )
+                )
+            team_for = _team(stats, pick.team)
+            team_against = _team(stats, pick.opponent)
+            team_for.picked_for += 1
+            team_against.picked_against += 1
+            if pick.won is True:
+                team_for.wins_for += 1
+                team_against.wins_against += 1
+                team_for.points_earned += pick.confidence
+            elif pick.won is False:
+                team_for.losses_for += 1
+                team_against.losses_against += 1
+                team_for.points_lost += pick.confidence
+        stats.lonely_hits.sort(
+            key=lambda hit: (hit.pickers / hit.game_pickers, -hit.confidence, hit.week_number)
+        )
+        for week_picks in by_week.values():
+            top = sorted(week_picks, key=lambda pick: -pick.confidence)[:BIG_SWING_COUNT]
+            stats.big_swing_picks += len(top)
+            stats.big_swing_hits += sum(1 for pick in top if pick.won)
+    return weeks, members
+
+
+_T = TypeVar("_T")
+
+
+def _count(number: int, noun: str) -> str:
+    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+
+
+def _best(items: Iterable[_T], key: Callable[[_T], Any]) -> _T | None:
+    """The item with the highest key, or None when there are none."""
+    ordered = sorted(items, key=key)
+    return ordered[-1] if ordered else None
+
+
+def _worst(items: Iterable[_T], key: Callable[[_T], Any]) -> _T | None:
+    ordered = sorted(items, key=key)
+    return ordered[0] if ordered else None
+
+
+def _pick_read(pick: _ScoredPick) -> WrappedPickRead:
+    return WrappedPickRead(
+        week_number=pick.week_number,
+        team=pick.team,
+        opponent=pick.opponent,
+        confidence=pick.confidence,
+    )
+
+
+def _awards(players: list[_MemberStats]) -> list[WrappedAwardRead]:
+    awards: list[WrappedAwardRead] = []
+
+    def add(key: str, title: str, scored: Sequence[tuple[float, _MemberStats, str]]) -> None:
+        if not scored:
+            return
+        # Highest score first; a tie goes to the name first in the alphabet.
+        value, winner, label = sorted(scored, key=lambda row: (-row[0], row[1].name))[0]
+        awards.append(
+            WrappedAwardRead(
+                key=key,
+                title=title,
+                member_id=winner.user_id,
+                member_name=winner.name,
+                value=label,
+            )
+        )
+
+    add(
+        "margin",
+        "Biggest margin score",
+        [(s.margin_total, s, f"{s.margin_total:+,}") for s in players],
+    )
+    add(
+        "best_week",
+        "Best single week",
+        [
+            (week.points, s, f"{week.points} pts in Week {week.week_number}")
+            for s in players
+            for week in s.weeks
+        ],
+    )
+    add(
+        "weekly_wins",
+        "Most weekly wins",
+        [(s.weekly_wins, s, _count(s.weekly_wins, "win")) for s in players if s.weekly_wins],
+    )
+    add(
+        "contrarian",
+        "Most lonely wins",
+        [
+            (len(s.lonely_hits), s, f"{_count(len(s.lonely_hits), 'win')} against the room")
+            for s in players
+            if s.lonely_hits
+        ],
+    )
+    add(
+        "closer",
+        "Best big-swing hit rate",
+        [
+            (
+                s.big_swing_hits / s.big_swing_picks,
+                s,
+                f"{round(100 * s.big_swing_hits / s.big_swing_picks)}% of top-3 picks",
+            )
+            for s in players
+            if s.big_swing_picks >= BIG_SWING_AWARD_MIN_PICKS
+        ],
+    )
+    loyal = []
+    for s in players:
+        favorite = _best(s.teams.values(), lambda t: (t.picked_for, t.team))
+        if favorite and favorite.picked_for:
+            loyal.append(
+                (
+                    favorite.picked_for,
+                    s,
+                    f"{_count(favorite.picked_for, 'pick')} of {favorite.team}",
+                )
+            )
+    add("loyal", "Most loyal", loyal)
+    return awards
+
+
+def _persona(
+    stats: _MemberStats,
+    *,
+    season_rank: int | None,
+    players: list[_MemberStats],
+    pool_big_swing_rate: float,
+    last_week: int,
+) -> WrappedPersonaRead:
+    if season_rank == 1:
+        return WrappedPersonaRead(
+            title="The Front-Runner", reason=f"First in the standings after Week {last_week}."
+        )
+    lonely_counts = sorted(len(s.lonely_hits) for s in players)
+    top_fifth = lonely_counts[int(len(lonely_counts) * 0.8)] if lonely_counts else 0
+    if len(stats.lonely_hits) >= max(3, top_fifth):
+        return WrappedPersonaRead(
+            title="The Contrarian",
+            reason=f"{len(stats.lonely_hits)} wins that most of the pool picked against.",
+        )
+    if stats.weeks_played >= 4 and stats.weeks_above_average == stats.weeks_played:
+        return WrappedPersonaRead(
+            title="The Metronome", reason="Above the pool average every week you played."
+        )
+    ranks = [week.season_rank for week in stats.weeks if week.season_rank is not None]
+    if ranks and max(ranks) - ranks[-1] >= 3:
+        return WrappedPersonaRead(
+            title="The Steady Climber",
+            reason=f"Up from {max(ranks)} to {ranks[-1]} in the standings.",
+        )
+    if stats.weekly_wins >= 2:
+        return WrappedPersonaRead(
+            title="The Week Winner", reason=f"{_count(stats.weekly_wins, 'weekly win')}."
+        )
+    if (
+        stats.big_swing_picks >= BIG_SWING_AWARD_MIN_PICKS
+        and stats.big_swing_hits / stats.big_swing_picks >= pool_big_swing_rate + 0.05
+    ):
+        return WrappedPersonaRead(
+            title="The Closer", reason="Your biggest picks hit more often than the pool's."
+        )
+    return WrappedPersonaRead(
+        title="The Grinder", reason=f"{stats.weeks_played} weeks of picks in the books."
+    )
+
+
+def get_member_wrapped(db: Session, *, league: League, member: LeagueMember) -> WrappedRead:
+    is_final = _season_is_final(db, league.season)
+    if not is_final and member.role != LeagueRole.OWNER:
+        raise ForbiddenError(
+            f"Your season wrapped opens once Week {LAST_REGULAR_SEASON_WEEK} is final."
+        )
+    weeks, members = _build_stats(db, league)
+    stats = members.get(member.user_id)
+    if stats is None:
+        raise NotFoundError("You are not a member of the active league.")
+    players = [s for s in members.values() if s.weeks_played]
+    last_week = weeks[-1].week_number
+
+    season_rank = stats.season_rank
+    margin_ranks = _competition_ranks({s.user_id: s.margin_total for s in players})
+
+    pool_swing_picks = sum(s.big_swing_picks for s in players)
+    pool_big_swing_rate = (
+        sum(s.big_swing_hits for s in players) / pool_swing_picks if pool_swing_picks else 0
+    )
+    pool_points = [week.points for s in players for week in s.weeks]
+    decided = [pick for pick in stats.picks if pick.won is not None]
+    misses = sorted(
+        (pick for pick in decided if not pick.won),
+        key=lambda pick: (-pick.confidence, pick.week_number),
+    )
+    teams = sorted(stats.teams.values(), key=lambda t: (-(t.picked_for + t.picked_against), t.team))
+    picked_teams = [team for team in teams if team.picked_for]
+    return WrappedRead(
+        season=league.season,
+        member_id=stats.user_id,
+        member_name=stats.name,
+        is_preview=not is_final,
+        last_week_number=last_week,
+        weeks_played=stats.weeks_played,
+        total_points=stats.season_points,
+        season_rank=season_rank,
+        member_count=len(players),
+        correct_picks=sum(1 for pick in decided if pick.won),
+        incorrect_picks=sum(1 for pick in decided if not pick.won),
+        average_points=(
+            round(stats.played_points / stats.weeks_played, 1) if stats.weeks_played else 0
+        ),
+        pool_average_points=round(sum(pool_points) / len(pool_points), 1) if pool_points else 0,
+        weeks_above_pool_average=stats.weeks_above_average,
+        weekly_wins=stats.weekly_wins,
+        top_three_weeks=stats.top_three_weeks,
+        best_week=_best(stats.weeks, lambda w: (w.points, -w.week_number)),
+        weeks=stats.weeks,
+        lonely_hits=stats.lonely_hits[:3],
+        lonely_hit_count=len(stats.lonely_hits),
+        biggest_misses=[_pick_read(pick) for pick in misses[:3]],
+        big_swing_hits=stats.big_swing_hits,
+        big_swing_picks=stats.big_swing_picks,
+        pool_big_swing_hit_rate=round(pool_big_swing_rate, 3),
+        margin_score_total=stats.margin_total,
+        margin_score_rank=margin_ranks.get(stats.user_id),
+        best_margin_week=_best(stats.weeks, lambda w: w.margin_score),
+        worst_margin_week=_worst(stats.weeks, lambda w: w.margin_score),
+        most_picked_team=_best(picked_teams, lambda t: (t.picked_for, t.points_earned, t.team)),
+        best_team=_best(picked_teams, lambda t: (t.points_earned, t.wins_for, t.team)),
+        worst_team=_best(picked_teams, lambda t: (t.points_lost, t.losses_for, t.team)),
+        teams=teams,
+        persona=_persona(
+            stats,
+            season_rank=season_rank,
+            players=players,
+            pool_big_swing_rate=pool_big_swing_rate,
+            last_week=last_week,
+        ),
+        awards=_awards(players),
+    )

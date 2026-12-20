@@ -16,6 +16,9 @@ const LeagueSettingsPage = lazy(() =>
   import('./pages/LeagueSettingsPage').then((m) => ({ default: m.LeagueSettingsPage })),
 )
 const PicksPage = lazy(() => import('./pages/PicksPage').then((m) => ({ default: m.PicksPage })))
+const WrappedPage = lazy(() =>
+  import('./pages/WrappedPage').then((m) => ({ default: m.WrappedPage })),
+)
 
 function PageLoader() {
   return (
@@ -55,6 +58,14 @@ function App() {
             element={
               <Suspense fallback={<PageLoader />}>
                 <PicksPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/wrapped"
+            element={
+              <Suspense fallback={<PageLoader />}>
+                <WrappedPage />
               </Suspense>
             }
           />

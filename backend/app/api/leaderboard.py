@@ -16,7 +16,7 @@ from app.models.nfl_week import NflWeek
 from app.models.user import User
 from app.repositories import nfl_game_repository, nfl_week_repository
 from app.schemas.leaderboard import WeekLabelRead, WhatIfRequest
-from app.services import leaderboard_service, playoff_service
+from app.services import leaderboard_service, playoff_service, wrapped_service
 
 router = APIRouter(prefix="/leaderboard", tags=["leaderboard"])
 
@@ -133,4 +133,25 @@ def get_game_picks(
     result = leaderboard_service.get_game_picks(
         db, league=league, viewer_id=current_user.id, game_id=game_id
     )
+    return success(result.model_dump(mode="json", by_alias=True))
+
+
+@router.get("/wrapped/status")
+def get_wrapped_status(
+    league_member: tuple[League, LeagueMember] = Depends(get_active_league_member),
+    db: Session = Depends(get_db),
+) -> dict:
+    league, member = league_member
+    result = wrapped_service.get_status(db, league=league, member=member)
+    return success(result.model_dump(mode="json", by_alias=True))
+
+
+@router.get("/wrapped")
+def get_my_wrapped(
+    league_member: tuple[League, LeagueMember] = Depends(get_active_league_member),
+    db: Session = Depends(get_db),
+) -> dict:
+    """The signed-in member's own season recap. There is no way to ask for another member's."""
+    league, member = league_member
+    result = wrapped_service.get_member_wrapped(db, league=league, member=member)
     return success(result.model_dump(mode="json", by_alias=True))

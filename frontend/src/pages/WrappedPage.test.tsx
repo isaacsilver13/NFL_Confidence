@@ -1,0 +1,161 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
+import { fetchMyWrapped } from '@/api/wrapped'
+import type { Wrapped, WrappedWeek } from '@/types/wrapped'
+import { WrappedPage } from './WrappedPage'
+
+vi.mock('@/api/wrapped', () => ({
+  fetchMyWrapped: vi.fn(),
+  fetchWrappedStatus: vi.fn(),
+}))
+
+const mockedFetchMyWrapped = vi.mocked(fetchMyWrapped)
+
+const week = (weekNumber: number, overrides: Partial<WrappedWeek> = {}): WrappedWeek => ({
+  weekNumber,
+  points: 80,
+  weeklyRank: 4,
+  fieldSize: 23,
+  seasonRank: 4,
+  seasonFieldSize: 26,
+  poolAveragePoints: 60,
+  marginScore: 500,
+  cumulativeMarginScore: 500 * weekNumber,
+  poolAverageMarginScore: 300,
+  ...overrides,
+})
+
+const team = (name: string, pickedFor: number) => ({
+  team: name,
+  pickedFor,
+  winsFor: pickedFor - 1,
+  lossesFor: 1,
+  pickedAgainst: 2,
+  winsAgainst: 1,
+  lossesAgainst: 1,
+  pointsEarned: 20,
+  pointsLost: 5,
+})
+
+const wrapped: Wrapped = {
+  season: 2026,
+  memberId: 'me',
+  memberName: 'Avery Stone',
+  isPreview: true,
+  lastWeekNumber: 14,
+  weeksPlayed: 2,
+  totalPoints: 1126,
+  seasonRank: 4,
+  memberCount: 26,
+  correctPicks: 136,
+  incorrectPicks: 74,
+  averagePoints: 80,
+  poolAveragePoints: 60,
+  weeksAbovePoolAverage: 2,
+  weeklyWins: 1,
+  topThreeWeeks: 2,
+  bestWeek: week(9, { points: 117 }),
+  weeks: [week(1, { seasonRank: 8 }), week(2, { seasonRank: 4, marginScore: -5 })],
+  lonelyHits: [
+    { weekNumber: 8, team: 'ARI', opponent: 'SEA', confidence: 6, pickers: 1, gamePickers: 18 },
+  ],
+  lonelyHitCount: 1,
+  biggestMisses: [
+    { weekNumber: 2, team: 'TB', opponent: 'ATL', confidence: 16, pickers: 0, gamePickers: 0 },
+  ],
+  bigSwingHits: 30,
+  bigSwingPicks: 42,
+  poolBigSwingHitRate: 0.79,
+  marginScoreTotal: 8814,
+  marginScoreRank: 5,
+  bestMarginWeek: week(9, { marginScore: 1432 }),
+  worstMarginWeek: week(7, { marginScore: -5 }),
+  mostPickedTeam: team('SEA', 13),
+  bestTeam: team('JAX', 9),
+  worstTeam: team('HOU', 6),
+  teams: [team('SEA', 13), team('BUF', 12)],
+  persona: { title: 'The Metronome', reason: 'Above the pool average every week you played.' },
+  awards: [
+    {
+      key: 'margin',
+      title: 'Biggest margin score',
+      memberId: 'someone',
+      memberName: 'Blake Reed',
+      value: '+11,141',
+    },
+  ],
+}
+
+function renderPage() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <WrappedPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe('WrappedPage', () => {
+  beforeEach(() => {
+    mockedFetchMyWrapped.mockReset()
+  })
+
+  it('walks through the slides with the member stats', async () => {
+    mockedFetchMyWrapped.mockResolvedValue(wrapped)
+    const user = userEvent.setup()
+    renderPage()
+
+    expect(await screen.findByText('Avery, your season, wrapped.')).toBeInTheDocument()
+    expect(screen.getByText(/Commissioner preview/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /back/i })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('1,126')).toBeInTheDocument()
+    expect(screen.getByText('4th')).toBeInTheDocument()
+    expect(screen.getByText('136-74')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('From 8th to 4th.')).toBeInTheDocument()
+    expect(screen.getByText('117 pts')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('+8,814')).toBeInTheDocument()
+    expect(screen.getByText(/5th in the pool/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('ARI')).toBeInTheDocument()
+    expect(screen.getByText(/Only you, of 18, took them over SEA/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('16 points on TB. Week 2. Gone.')).toBeInTheDocument()
+    expect(screen.getByText('HOU −5')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    const table = screen.getByRole('table', { name: /for and against each team/i })
+    expect(table).toHaveTextContent('SEA12-11-1+15')
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('Blake Reed')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('The Metronome')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /save image/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /done/i })).toHaveAttribute('href', '/')
+  })
+
+  it('explains when the wrapped is not open yet', async () => {
+    mockedFetchMyWrapped.mockRejectedValue(
+      new ApiError(403, 'forbidden', 'Your season wrapped opens once Week 18 is final.'),
+    )
+    renderPage()
+    expect(
+      await screen.findByText('Your season wrapped opens once Week 18 is final.'),
+    ).toBeInTheDocument()
+  })
+})
