@@ -56,6 +56,18 @@ export interface WrappedUniqueStat {
   detail: string
 }
 
+// A stat where this member beat the pool's average member.
+export interface WrappedHighlight {
+  key: string
+  title: string
+  value: string
+  poolValue: string
+  rank: number
+  fieldSize: number
+  tied: boolean
+  detail: string
+}
+
 export interface Wrapped {
   season: number
   memberId: string
@@ -91,5 +103,6 @@ export interface Wrapped {
   teams: WrappedTeam[]
   persona: { title: string; reason: string }
   uniqueStats: WrappedUniqueStat[]
+  highlights: WrappedHighlight[]
   awards: WrappedAward[]
 }

@@ -64,6 +64,19 @@ def render_wrapped_email(
         if unique
         else ""
     )
+    highlights_html = ""
+    if wrapped.highlights:
+        items = "".join(
+            f'<li style="margin:4px 0">{escape(h.title)}: <strong>{escape(h.value)}</strong> '
+            f"(pool average {escape(h.pool_value)})</li>"
+            for h in wrapped.highlights[:3]
+        )
+        highlights_html = (
+            f'<p style="margin:16px 0 0;color:{NAVY};font-size:14px;font-weight:800">'
+            "Where you beat the pool</p>"
+            f'<ul style="margin:4px 0 0;padding-left:18px;color:{NAVY};font-size:14px">'
+            f"{items}</ul>"
+        )
     link = escape(f"{app_url.rstrip('/')}/wrapped", quote=True)
     html = (
         f'<div style="background:{NAVY};padding:24px;font-family:Arial,sans-serif">'
@@ -80,6 +93,7 @@ def render_wrapped_email(
         f"{escape(wrapped.persona.reason)}</p>"
         f'<table style="width:100%;border-collapse:collapse;font-size:15px">'
         f"{''.join(_row(label, value) for label, value in rows)}</table>"
+        f"{highlights_html}"
         f"{unique_html}"
         f'<p style="margin:20px 0 0"><a href="{link}" style="display:inline-block;'
         f"background:{NAVY};color:{CREAM};padding:12px 20px;border-radius:999px;"

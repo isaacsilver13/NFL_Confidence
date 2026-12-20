@@ -117,6 +117,45 @@ function NumbersSlide({ data }: SlideProps) {
   )
 }
 
+function BeatThePoolSlide({ data }: SlideProps) {
+  return (
+    <div className="flex flex-col gap-4">
+      <Kicker color={GOLD}>Where you beat the pool</Kicker>
+      {data.highlights.length ? (
+        <>
+          <h2 className="text-4xl leading-none font-bold tracking-tight">
+            {data.highlights.length === 1
+              ? 'One thing you did better than most.'
+              : `${data.highlights.length} things you did better than most.`}
+          </h2>
+          <ul className="flex flex-col gap-3">
+            {data.highlights.map((highlight) => (
+              <li key={highlight.key} className="rounded-2xl bg-white/10 p-4">
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="text-lg leading-tight font-bold">{highlight.title}</p>
+                  <p className="shrink-0 text-sm font-semibold" style={{ color: GOLD }}>
+                    {highlight.tied ? 'Tied ' : ''}
+                    {ordinal(highlight.rank)} of {highlight.fieldSize}
+                  </p>
+                </div>
+                <p className="mt-1 text-base">
+                  You <span className="font-extrabold">{highlight.value}</span> · Pool average{' '}
+                  {highlight.poolValue}
+                </p>
+                <p className="mt-1 text-xs opacity-80">{highlight.detail}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <h2 className="text-4xl leading-none font-bold tracking-tight">
+          Next season is yours. Play more weeks and this page fills up.
+        </h2>
+      )}
+    </div>
+  )
+}
+
 function ClimbSlide({ data }: SlideProps) {
   const ranks = data.weeks.filter((week) => week.seasonRank !== null)
   const worst = Math.max(...ranks.map((week) => week.seasonRank ?? 0), 1)
@@ -652,6 +691,13 @@ const SLIDES: {
 }[] = [
   { id: 'intro', title: 'Intro', bg: NAVY, fg: CREAM, Component: IntroSlide },
   { id: 'numbers', title: 'Season in numbers', bg: GOLD, fg: NAVY, Component: NumbersSlide },
+  {
+    id: 'beat-the-pool',
+    title: 'Where you beat the pool',
+    bg: '#123A63',
+    fg: CREAM,
+    Component: BeatThePoolSlide,
+  },
   { id: 'climb', title: 'Your climb', bg: '#123A63', fg: CREAM, Component: ClimbSlide },
   { id: 'margin', title: 'Margin score', bg: '#1E4D3A', fg: CREAM, Component: MarginSlide },
   { id: 'bold', title: 'Loneliest calls', bg: CORAL, fg: NAVY, Component: BoldSlide },

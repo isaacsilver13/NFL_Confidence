@@ -359,3 +359,22 @@ def test_wrapped_email_escapes_member_text(db_session: Session, pool) -> None:
     assert "Pool &amp; Friends" in html
     assert 'href="https://pool.example/wrapped"' in html
     assert "Only you took CHI" in html
+
+
+def test_highlights_only_show_where_the_member_beat_the_pool(db_session: Session, pool) -> None:
+    league, owner, ann = pool
+    owner_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=owner)
+    by_key = {h.key: h for h in owner_wrapped.highlights}
+    # Owner beat everyone on upsets (2 wins vs 0) and on the best week against the pool.
+    assert by_key["upsets"].value == "2 wins"
+    assert by_key["upsets"].pool_value == "0 wins"
+    assert (by_key["upsets"].rank, by_key["upsets"].field_size) == (1, 4)
+    assert by_key["upsets"].tied is False
+    assert by_key["best_week_gap"].rank == 1
+    # Everyone played both weeks, so nobody beats the average there.
+    assert "weeks_played" not in by_key
+
+    _week(db_session, league.season, 18, WeekStatus.COMPLETE)
+    ann_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=ann)
+    # Ann matched Bea and Cal and trailed Owner, so she is never above the average.
+    assert ann_wrapped.highlights == []

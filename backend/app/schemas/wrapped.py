@@ -67,6 +67,19 @@ class WrappedUniqueStatRead(CamelModel):
     detail: str
 
 
+class WrappedHighlightRead(CamelModel):
+    # A stat where this member beat the pool's average member.
+    key: str
+    title: str
+    value: str
+    pool_value: str
+    rank: int
+    field_size: int
+    # True when another member has the same value, so the rank is shared.
+    tied: bool = False
+    detail: str
+
+
 class WrappedPersonaRead(CamelModel):
     title: str
     reason: str
@@ -108,4 +121,5 @@ class WrappedRead(CamelModel):
     teams: list[WrappedTeamRead] = []
     persona: WrappedPersonaRead
     unique_stats: list[WrappedUniqueStatRead] = []
+    highlights: list[WrappedHighlightRead] = []
     awards: list[WrappedAwardRead] = []

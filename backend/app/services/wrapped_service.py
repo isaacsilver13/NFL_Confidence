@@ -28,6 +28,7 @@ from app.models.weekly_result import WeeklyResult
 from app.repositories import nfl_week_repository
 from app.schemas.wrapped import (
     WrappedAwardRead,
+    WrappedHighlightRead,
     WrappedPersonaRead,
     WrappedPickRead,
     WrappedRead,
@@ -60,6 +61,7 @@ class _ScoredPick:
     won: bool | None
     margin: int
     kickoff: datetime
+    home: bool = False
     # Members who picked this team in this game, and members who picked the game at all.
     pickers: int = 0
     game_pickers: int = 0
@@ -195,6 +197,7 @@ def _build_stats(
                 won=won,
                 margin=margin,
                 kickoff=game.kickoff_time,
+                home=row.picked_team == game.home_team,
             )
         )
         pickers[(game.id, row.picked_team)] += 1
@@ -406,6 +409,241 @@ def _awards(players: list[_MemberStats]) -> list[WrappedAwardRead]:
             )
     add("loyal", "Most loyal", loyal)
     return awards
+
+
+@dataclass
+class _Metric:
+    key: str
+    title: str
+    # Formats a value for display, the member's and the pool's average alike.
+    fmt: Callable[[float], str]
+    # The member's value, or None when the sample is too small to count.
+    value: Callable[[_MemberStats], float | None]
+    detail: str
+
+
+def _rate(hits: int, total: int, minimum: int) -> float | None:
+    return hits / total if total >= minimum else None
+
+
+def _decided(stats: _MemberStats) -> list[_ScoredPick]:
+    return [pick for pick in stats.picks if pick.won is not None]
+
+
+def _ordering_efficiency(stats: _MemberStats) -> float | None:
+    """Points scored over the most the same right picks could have scored, ordered best."""
+    by_week: dict[int, list[_ScoredPick]] = defaultdict(list)
+    for pick in stats.picks:
+        by_week[pick.week_number].append(pick)
+    actual = best = 0
+    weeks = 0
+    for picks in by_week.values():
+        hits = sum(1 for pick in picks if pick.won)
+        if not hits:
+            continue
+        weeks += 1
+        actual += sum(pick.confidence for pick in picks if pick.won)
+        best += sum(sorted((pick.confidence for pick in picks), reverse=True)[:hits])
+    return actual / best if weeks >= 3 and best else None
+
+
+def _tier_rate(stats: _MemberStats, *, top: bool) -> float | None:
+    by_week: dict[int, list[_ScoredPick]] = defaultdict(list)
+    for pick in _decided(stats):
+        by_week[pick.week_number].append(pick)
+    hits = total = 0
+    for picks in by_week.values():
+        tier = sorted(picks, key=lambda pick: pick.confidence, reverse=top)[:BIG_SWING_COUNT]
+        total += len(tier)
+        hits += sum(1 for pick in tier if pick.won)
+    return _rate(hits, total, 15)
+
+
+def _pct(value: float) -> str:
+    return f"{round(value * 100)}%"
+
+
+def _num(value: float) -> str:
+    return f"{value:,.1f}".removesuffix(".0")
+
+
+HIGHLIGHT_METRICS: list[_Metric] = [
+    _Metric(
+        "accuracy",
+        "Picks right",
+        _pct,
+        lambda s: _rate(sum(1 for p in _decided(s) if p.won), len(_decided(s)), 30),
+        "Share of your decided picks that hit.",
+    ),
+    _Metric(
+        "ordering",
+        "Got the most from your right picks",
+        _pct,
+        _ordering_efficiency,
+        "Points you scored out of the most your right picks could have scored "
+        "with the biggest numbers on them.",
+    ),
+    _Metric(
+        "top_three",
+        "Big picks",
+        _pct,
+        lambda s: _tier_rate(s, top=True),
+        "How often your top 3 confidence picks each week hit.",
+    ),
+    _Metric(
+        "bottom_three",
+        "Small picks",
+        _pct,
+        lambda s: _tier_rate(s, top=False),
+        "How often your bottom 3 confidence picks each week hit.",
+    ),
+    _Metric(
+        "upsets",
+        "Upset calls",
+        lambda v: _count(int(v), "win"),
+        lambda s: float(
+            sum(
+                1
+                for p in s.picks
+                if p.won
+                and p.game_pickers >= LONELY_MIN_GAME_PICKERS
+                and p.pickers / p.game_pickers <= 1 / 3
+            )
+        ),
+        "Wins on teams that a third of the pool or fewer picked.",
+    ),
+    _Metric(
+        "minority",
+        "Against the room",
+        _pct,
+        lambda s: _rate(
+            sum(1 for p in _decided(s) if p.won and p.pickers / p.game_pickers < 0.5),
+            sum(1 for p in _decided(s) if p.pickers / p.game_pickers < 0.5),
+            10,
+        ),
+        "How often your picks against most of the pool hit.",
+    ),
+    _Metric(
+        "close_games",
+        "Close games",
+        _pct,
+        lambda s: _rate(
+            sum(1 for p in _decided(s) if p.won and p.margin <= 3),
+            sum(1 for p in _decided(s) if p.margin <= 3),
+            10,
+        ),
+        "Your hit rate in games decided by 3 points or less.",
+    ),
+    _Metric(
+        "blowouts",
+        "Calling blowouts",
+        _pct,
+        lambda s: _rate(
+            sum(1 for p in _decided(s) if p.won and p.margin >= 14),
+            sum(1 for p in _decided(s) if p.margin >= 14),
+            10,
+        ),
+        "Your hit rate in games won by 14 or more.",
+    ),
+    _Metric(
+        "home",
+        "Picking home teams",
+        _pct,
+        lambda s: _rate(
+            sum(1 for p in _decided(s) if p.won and p.home),
+            sum(1 for p in _decided(s) if p.home),
+            20,
+        ),
+        "Your hit rate when you took the home team.",
+    ),
+    _Metric(
+        "away",
+        "Picking road teams",
+        _pct,
+        lambda s: _rate(
+            sum(1 for p in _decided(s) if p.won and not p.home),
+            sum(1 for p in _decided(s) if not p.home),
+            20,
+        ),
+        "Your hit rate when you took the road team.",
+    ),
+    _Metric(
+        "weeks_played",
+        "Showed up",
+        lambda v: _count(int(v), "week"),
+        lambda s: float(s.weeks_played),
+        "Weeks you entered a full card.",
+    ),
+    _Metric(
+        "average_points",
+        "Points per week",
+        _num,
+        lambda s: s.played_points / s.weeks_played if s.weeks_played >= 3 else None,
+        "Your average score in the weeks you played.",
+    ),
+    _Metric(
+        "above_average_weeks",
+        "Beat the weekly average",
+        _pct,
+        lambda s: _rate(s.weeks_above_average, s.weeks_played, 3),
+        "Share of your weeks where you outscored the pool's average.",
+    ),
+    _Metric(
+        "margin_per_week",
+        "Margin score per week",
+        lambda v: f"{round(v):+,}",
+        lambda s: s.margin_total / s.weeks_played if s.weeks_played >= 3 else None,
+        "Your average weekly margin score: margin times confidence, plus or minus.",
+    ),
+    _Metric(
+        "best_week_gap",
+        "Biggest week over the pool",
+        lambda v: f"{v:+.0f} pts",
+        lambda s: max((w.points - w.pool_average_points for w in s.weeks), default=None),
+        "Your best week compared with that week's pool average.",
+    ),
+]
+
+# At most this many highlights are shown, strongest first.
+MAX_HIGHLIGHTS = 6
+
+
+def _highlights(stats: _MemberStats, players: list[_MemberStats]) -> list[WrappedHighlightRead]:
+    """The stats where this member beat the pool's average, strongest first.
+
+    The pool's average is the average member's value, among members with enough of a sample
+    for that stat. Stats where the member is at or below that average are left out.
+    """
+    found: list[tuple[float, WrappedHighlightRead]] = []
+    for metric in HIGHLIGHT_METRICS:
+        values = {
+            other.user_id: value for other in players if (value := metric.value(other)) is not None
+        }
+        mine = values.get(stats.user_id)
+        if mine is None or len(values) < 2:
+            continue
+        pool = sum(values.values()) / len(values)
+        if mine <= pool:
+            continue
+        rank = 1 + sum(1 for value in values.values() if value > mine)
+        tied = sum(1 for value in values.values() if value == mine) > 1
+        found.append(
+            (
+                rank / len(values),
+                WrappedHighlightRead(
+                    key=metric.key,
+                    title=metric.title,
+                    value=metric.fmt(mine),
+                    pool_value=metric.fmt(pool),
+                    rank=rank,
+                    field_size=len(values),
+                    tied=tied,
+                    detail=metric.detail,
+                ),
+            )
+        )
+    found.sort(key=lambda item: (item[0], item[1].rank))
+    return [highlight for _, highlight in found[:MAX_HIGHLIGHTS]]
 
 
 def _longest_streak(picks: list[_ScoredPick]) -> int:
@@ -730,5 +968,6 @@ def _assemble(
             last_week=last_week,
         ),
         unique_stats=_unique_stats(stats, players),
+        highlights=_highlights(stats, players),
         awards=_awards(players),
     )

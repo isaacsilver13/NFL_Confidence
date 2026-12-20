@@ -79,6 +79,18 @@ const wrapped: Wrapped = {
   worstTeam: team('HOU', 6),
   teams: [team('SEA', 13), team('BUF', 12)],
   persona: { title: 'The Metronome', reason: 'Above the pool average every week you played.' },
+  highlights: [
+    {
+      key: 'weeks_played',
+      title: 'Showed up',
+      value: '14 weeks',
+      poolValue: '8 weeks',
+      rank: 1,
+      fieldSize: 26,
+      tied: true,
+      detail: 'Weeks you entered a full card.',
+    },
+  ],
   uniqueStats: [
     {
       key: 'solo_call',
@@ -131,6 +143,11 @@ describe('WrappedPage', () => {
     expect(screen.getByText('1,126')).toBeInTheDocument()
     expect(screen.getByText('4th')).toBeInTheDocument()
     expect(screen.getByText('136-74')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('One thing you did better than most.')).toBeInTheDocument()
+    expect(screen.getByText('Showed up')).toBeInTheDocument()
+    expect(screen.getByText('Tied 1st of 26')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /next/i }))
     expect(screen.getByText('From 8th to 4th.')).toBeInTheDocument()
