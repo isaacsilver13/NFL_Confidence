@@ -9,6 +9,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, TypeVar
 
 from sqlalchemy import select
@@ -32,6 +33,7 @@ from app.schemas.wrapped import (
     WrappedRead,
     WrappedStatusRead,
     WrappedTeamRead,
+    WrappedUniqueStatRead,
     WrappedWeekRead,
 )
 from app.services import picks_service
@@ -57,6 +59,12 @@ class _ScoredPick:
     # None when the game ended in a tie.
     won: bool | None
     margin: int
+    kickoff: datetime
+    # Members who picked this team in this game, and members who picked the game at all.
+    pickers: int = 0
+    game_pickers: int = 0
+    # Members who picked this team in this game with this same confidence value.
+    same_value_pickers: int = 0
 
     @property
     def margin_score(self) -> int:
@@ -166,6 +174,7 @@ def _build_stats(
     ).scalars()
     pickers: dict[tuple[uuid.UUID, str], int] = defaultdict(int)
     game_pickers: dict[uuid.UUID, int] = defaultdict(int)
+    same_value: dict[tuple[uuid.UUID, str, int], int] = defaultdict(int)
     for row in picks:
         game = games[row.game_id]
         opponent = game.away_team if row.picked_team == game.home_team else game.home_team
@@ -185,10 +194,12 @@ def _build_stats(
                 confidence=row.confidence_value,
                 won=won,
                 margin=margin,
+                kickoff=game.kickoff_time,
             )
         )
         pickers[(game.id, row.picked_team)] += 1
         game_pickers[game.id] += 1
+        same_value[(game.id, row.picked_team, row.confidence_value)] += 1
 
     results = {
         (result.week_id, result.user_id): result
@@ -261,6 +272,8 @@ def _build_stats(
                 by_week[pick.week_number].append(pick)
             share = pickers[(pick.game_id, pick.team)]
             total = game_pickers[pick.game_id]
+            pick.pickers, pick.game_pickers = share, total
+            pick.same_value_pickers = same_value[(pick.game_id, pick.team, pick.confidence)]
             if pick.won and total >= LONELY_MIN_GAME_PICKERS and share / total <= LONELY_SHARE:
                 stats.lonely_hits.append(
                     WrappedPickRead(
@@ -395,6 +408,186 @@ def _awards(players: list[_MemberStats]) -> list[WrappedAwardRead]:
     return awards
 
 
+def _longest_streak(picks: list[_ScoredPick]) -> int:
+    """Most correct picks in a row, in kickoff order; a tie neither extends nor breaks it."""
+    best = run = 0
+    for pick in sorted(picks, key=lambda p: (p.kickoff, p.confidence)):
+        if pick.won is None:
+            continue
+        run = run + 1 if pick.won else 0
+        best = max(best, run)
+    return best
+
+
+def _sole_leader(
+    stats: _MemberStats, players: list[_MemberStats], value: Callable[[_MemberStats], int]
+) -> int | None:
+    """The member's value when it is strictly higher than everyone else's (and above 0)."""
+    mine = value(stats)
+    if mine <= 0:
+        return None
+    if any(value(other) >= mine for other in players if other.user_id != stats.user_id):
+        return None
+    return mine
+
+
+def _unique_stats(stats: _MemberStats, players: list[_MemberStats]) -> list[WrappedUniqueStatRead]:
+    """Things that only this member did in the pool, most striking first.
+
+    Each one is checked against every other member who played: a solo call nobody else
+    made, or a number where this member is alone at the top (ties don't count).
+    """
+    found: list[WrappedUniqueStatRead] = []
+
+    solo = sorted(
+        (
+            pick
+            for pick in stats.picks
+            if pick.won and pick.pickers == 1 and pick.game_pickers >= LONELY_MIN_GAME_PICKERS
+        ),
+        key=lambda pick: (-pick.confidence, pick.week_number),
+    )
+    if solo:
+        pick = solo[0]
+        others = len(solo) - 1
+        found.append(
+            WrappedUniqueStatRead(
+                key="solo_call",
+                headline=f"Only you took {pick.team}",
+                detail=(
+                    f"Week {pick.week_number}, over {pick.opponent}. "
+                    f"{pick.game_pickers - 1} others went the other way, and {pick.team} won."
+                    + (f" You did it {_count(others, 'more time')} too." if others else "")
+                ),
+            )
+        )
+
+    def biggest_pick(member: _MemberStats) -> int:
+        return max((pick.margin_score for pick in member.picks), default=0)
+
+    if _sole_leader(stats, players, biggest_pick) is not None:
+        pick = max(stats.picks, key=lambda p: p.margin_score)
+        found.append(
+            WrappedUniqueStatRead(
+                key="biggest_pick",
+                headline="The biggest single pick in the pool",
+                detail=(
+                    f"{pick.confidence} points on {pick.team} in Week {pick.week_number}, "
+                    f"a {pick.margin}-point win: {pick.margin_score:+,} margin score."
+                ),
+            )
+        )
+
+    streak = _sole_leader(stats, players, lambda member: _longest_streak(member.picks))
+    if streak:
+        found.append(
+            WrappedUniqueStatRead(
+                key="streak",
+                headline=f"{streak} straight correct picks",
+                detail="The longest hot streak anyone in the pool put together.",
+            )
+        )
+
+    solo_wins = [
+        week
+        for week in stats.weeks
+        if week.weekly_rank == 1
+        and not any(
+            other_week.week_number == week.week_number and other_week.weekly_rank == 1
+            for other in players
+            if other.user_id != stats.user_id
+            for other_week in other.weeks
+        )
+    ]
+    if solo_wins:
+        week = max(solo_wins, key=lambda w: w.points)
+        found.append(
+            WrappedUniqueStatRead(
+                key="weekly_win",
+                headline=f"Week {week.week_number} was all yours",
+                detail=f"{week.points} points, first of {week.field_size} with nobody tied.",
+            )
+        )
+
+    def team_lead(
+        key: str, headline: str, metric: Callable[[WrappedTeamRead], int], detail: str
+    ) -> None:
+        best: tuple[int, str] | None = None
+        for team in stats.teams.values():
+
+            def team_value(member: _MemberStats, name: str = team.team) -> int:
+                return metric(member.teams[name]) if name in member.teams else 0
+
+            led = _sole_leader(stats, players, team_value)
+            if led is not None and (best is None or led > best[0]):
+                best = (led, team.team)
+        if best:
+            team = stats.teams[best[1]]
+            found.append(
+                WrappedUniqueStatRead(
+                    key=key,
+                    headline=headline.format(team=team.team, n=best[0]),
+                    detail=detail.format(
+                        team=team.team,
+                        n=best[0],
+                        record=f"{team.wins_for}-{team.losses_for}",
+                        against=f"{team.wins_against}-{team.losses_against}",
+                    ),
+                )
+            )
+
+    team_lead(
+        "team_wins",
+        "Nobody won more picks on {team}",
+        lambda team: team.wins_for,
+        "{n} correct picks on {team}, {record} overall.",
+    )
+    team_lead(
+        "team_loyal",
+        "No one rode with {team} more",
+        lambda team: team.picked_for,
+        "You picked {team} {n} times, more than anyone in the pool.",
+    )
+    team_lead(
+        "team_points",
+        "Nobody cashed in on {team} more",
+        lambda team: team.points_earned,
+        "{n} points from {team} picks, {record} overall.",
+    )
+    team_lead(
+        "team_curse",
+        "No one lost more to {team}",
+        lambda team: team.points_lost,
+        "{n} points gone on {team} misses. Maybe next year.",
+    )
+    team_lead(
+        "team_fade",
+        "No one faded {team} more",
+        lambda team: team.wins_against,
+        "{n} correct picks against {team}, {against} overall.",
+    )
+    if len(found) < 2:
+        # Every card has a pick nobody else made with the same value, so this one is always
+        # there: the biggest winning pick that only this member made at that confidence.
+        signature = sorted(
+            (pick for pick in stats.picks if pick.won and pick.same_value_pickers == 1),
+            key=lambda pick: (-pick.confidence, -pick.margin, pick.week_number),
+        )
+        if signature:
+            pick = signature[0]
+            found.append(
+                WrappedUniqueStatRead(
+                    key="signature_pick",
+                    headline=f"Only you put {pick.confidence} on {pick.team}",
+                    detail=(
+                        f"Week {pick.week_number}, over {pick.opponent}. Nobody else made that "
+                        f"exact call, and it hit for {pick.confidence} points."
+                    ),
+                )
+            )
+    return found
+
+
 def _persona(
     stats: _MemberStats,
     *,
@@ -510,5 +703,6 @@ def get_member_wrapped(db: Session, *, league: League, member: LeagueMember) -> 
             pool_big_swing_rate=pool_big_swing_rate,
             last_week=last_week,
         ),
+        unique_stats=_unique_stats(stats, players),
         awards=_awards(players),
     )

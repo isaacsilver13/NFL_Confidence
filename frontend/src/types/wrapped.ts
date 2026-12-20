@@ -49,6 +49,13 @@ export interface WrappedAward {
   value: string
 }
 
+// Something only this member did in the pool; ties with anyone else don't count.
+export interface WrappedUniqueStat {
+  key: string
+  headline: string
+  detail: string
+}
+
 export interface Wrapped {
   season: number
   memberId: string
@@ -83,5 +90,6 @@ export interface Wrapped {
   worstTeam: WrappedTeam | null
   teams: WrappedTeam[]
   persona: { title: string; reason: string }
+  uniqueStats: WrappedUniqueStat[]
   awards: WrappedAward[]
 }

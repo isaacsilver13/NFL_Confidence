@@ -254,3 +254,53 @@ def test_wrapped_routes(client, db_session: Session, owner_user: User) -> None:
     }
     # No scored weeks yet.
     assert client.get("/api/v1/leaderboard/wrapped", headers=headers).status_code == 404
+
+
+def test_unique_stats_are_only_what_nobody_else_matched(db_session: Session, pool) -> None:
+    league, owner, ann = pool
+    owner_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=owner)
+    by_key = {stat.key: stat for stat in owner_wrapped.unique_stats}
+    assert list(by_key) == [
+        "solo_call",
+        "biggest_pick",
+        "streak",
+        "weekly_win",
+        "team_wins",
+        "team_loyal",
+        "team_points",
+        "team_fade",
+    ]
+    # CHI (confidence 2) beats ARI (confidence 1) as the solo call to show.
+    assert by_key["solo_call"].headline == "Only you took CHI"
+    assert by_key["solo_call"].detail == (
+        "Week 2, over GB. 3 others went the other way, and CHI won. You did it 1 more time too."
+    )
+    assert "+20 margin score" in by_key["biggest_pick"].detail
+    # The tie in week 2 neither extends nor breaks the run of 3.
+    assert by_key["streak"].headline == "3 straight correct picks"
+    assert by_key["weekly_win"].headline == "Week 1 was all yours"
+
+    _week(db_session, league.season, 18, WeekStatus.COMPLETE)
+    ann_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=ann)
+    # Ann's picks match Bea's and Cal's exactly, so nothing is hers alone.
+    assert ann_wrapped.unique_stats == []
+
+
+def test_signature_pick_fills_in_when_little_else_is_unique(db_session: Session, pool) -> None:
+    league, _, ann = pool
+    _week(db_session, league.season, 18, WeekStatus.COMPLETE)
+    # Ann puts 3 on KC and Bea puts 4, values nobody else used on KC. Bea's bigger pick
+    # takes the team and biggest-pick leads, so Ann is left with only her exact call.
+    bea = db_session.query(User).filter_by(display_name="Bea").one()
+    for user_id, confidence in ((ann.user_id, 3), (bea.id, 4)):
+        kc_pick = (
+            db_session.query(Pick)
+            .join(NflGame, NflGame.id == Pick.game_id)
+            .filter(Pick.user_id == user_id, NflGame.home_team == "KC")
+            .one()
+        )
+        kc_pick.confidence_value = confidence
+    db_session.flush()
+    wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=ann)
+    assert [stat.key for stat in wrapped.unique_stats] == ["signature_pick"]
+    assert wrapped.unique_stats[0].headline == "Only you put 3 on KC"

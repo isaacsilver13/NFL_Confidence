@@ -60,6 +60,13 @@ class WrappedAwardRead(CamelModel):
     value: str
 
 
+class WrappedUniqueStatRead(CamelModel):
+    # Something only this member did in the pool; ties with anyone else don't count.
+    key: str
+    headline: str
+    detail: str
+
+
 class WrappedPersonaRead(CamelModel):
     title: str
     reason: str
@@ -100,4 +107,5 @@ class WrappedRead(CamelModel):
     worst_team: WrappedTeamRead | None = None
     teams: list[WrappedTeamRead] = []
     persona: WrappedPersonaRead
+    unique_stats: list[WrappedUniqueStatRead] = []
     awards: list[WrappedAwardRead] = []

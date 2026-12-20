@@ -79,6 +79,18 @@ const wrapped: Wrapped = {
   worstTeam: team('HOU', 6),
   teams: [team('SEA', 13), team('BUF', 12)],
   persona: { title: 'The Metronome', reason: 'Above the pool average every week you played.' },
+  uniqueStats: [
+    {
+      key: 'solo_call',
+      headline: 'Only you took ARI',
+      detail: 'Week 8, over SEA. 17 others went the other way, and ARI won.',
+    },
+    {
+      key: 'team_points',
+      headline: 'Nobody cashed in on JAX more',
+      detail: '92 points from JAX picks, 9-1 overall.',
+    },
+  ],
   awards: [
     {
       key: 'margin',
@@ -139,6 +151,10 @@ describe('WrappedPage', () => {
     await user.click(screen.getByRole('button', { name: /next/i }))
     const table = screen.getByRole('table', { name: /for and against each team/i })
     expect(table).toHaveTextContent('SEA12-11-1+15')
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('Only you took ARI')).toBeInTheDocument()
+    expect(screen.getByText('Nobody cashed in on JAX more')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /next/i }))
     expect(screen.getByText('Blake Reed')).toBeInTheDocument()

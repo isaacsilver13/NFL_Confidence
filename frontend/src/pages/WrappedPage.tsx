@@ -470,6 +470,40 @@ function TeamsSlide({ data }: SlideProps) {
   )
 }
 
+function OnlyYouSlide({ data }: SlideProps) {
+  const [first, ...rest] = data.uniqueStats
+  return (
+    <div className="flex flex-col gap-5">
+      <Kicker color={NAVY}>Only you</Kicker>
+      {first ? (
+        <div>
+          <h2 className="text-5xl leading-[0.95] font-bold tracking-tight">{first.headline}</h2>
+          <p className="mt-3 text-xl leading-snug font-semibold">{first.detail}</p>
+        </div>
+      ) : (
+        <h2 className="text-4xl leading-none font-bold tracking-tight">
+          Your picks lined up with somebody's every single time.
+        </h2>
+      )}
+      {rest.length ? (
+        <ul className="flex flex-col gap-3">
+          {rest.slice(0, 3).map((stat) => (
+            <li
+              key={stat.key}
+              className="rounded-2xl p-4"
+              style={{ background: NAVY, color: CREAM }}
+            >
+              <p className="text-lg leading-tight font-bold">{stat.headline}</p>
+              <p className="mt-1 text-sm">{stat.detail}</p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="text-sm">Nobody else in the pool can say this.</p>
+    </div>
+  )
+}
+
 function AwardsSlide({ data }: SlideProps) {
   return (
     <div className="flex flex-col gap-4">
@@ -629,6 +663,7 @@ const SLIDES: {
     Component: HeartbreakSlide,
   },
   { id: 'teams', title: 'Team by team', bg: '#123A63', fg: CREAM, Component: TeamsSlide },
+  { id: 'only-you', title: 'Only you', bg: '#7BD389', fg: NAVY, Component: OnlyYouSlide },
   { id: 'awards', title: "Pool's awards", bg: GOLD, fg: NAVY, Component: AwardsSlide },
   { id: 'share', title: 'Share card', bg: NAVY, fg: CREAM, Component: ShareSlide },
 ]
