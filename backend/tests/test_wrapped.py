@@ -304,3 +304,58 @@ def test_signature_pick_fills_in_when_little_else_is_unique(db_session: Session,
     wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=ann)
     assert [stat.key for stat in wrapped.unique_stats] == ["signature_pick"]
     assert wrapped.unique_stats[0].headline == "Only you put 3 on KC"
+
+
+def test_wrapped_emails_wait_for_week_18(db_session: Session, pool, mock_email_service) -> None:
+    from app.jobs.season_wrapped import send_season_wrapped_emails
+
+    run = send_season_wrapped_emails(db_session, send=True)
+    assert run.sent == 0
+    assert "Week 18" in run.reason
+    mock_email_service.assert_not_called()
+
+
+def test_wrapped_emails_dry_run_sends_nothing(
+    db_session: Session, pool, mock_email_service
+) -> None:
+    from app.jobs.season_wrapped import send_season_wrapped_emails
+    from app.models.notification_delivery import NotificationDelivery
+
+    league, _, _ = pool
+    _week(db_session, league.season, 18, WeekStatus.COMPLETE)
+    run = send_season_wrapped_emails(db_session)
+    assert (run.ready, run.sent) == (4, 0)
+    mock_email_service.assert_not_called()
+    assert db_session.query(NotificationDelivery).count() == 0
+
+
+def test_wrapped_emails_send_once_per_member(db_session: Session, pool, mock_email_service) -> None:
+    from app.jobs.season_wrapped import send_season_wrapped_emails
+
+    league, _, _ = pool
+    _week(db_session, league.season, 18, WeekStatus.COMPLETE)
+    run = send_season_wrapped_emails(db_session, send=True)
+    assert run.sent == 4
+    assert mock_email_service.call_count == 4
+    subjects = {call.kwargs["subject"] for call in mock_email_service.call_args_list}
+    assert f"Owner, your {league.season} Wrapped Test League season, wrapped" in subjects
+
+    again = send_season_wrapped_emails(db_session, send=True)
+    assert (again.sent, again.already_sent) == (0, 4)
+    assert mock_email_service.call_count == 4
+
+
+def test_wrapped_email_escapes_member_text(db_session: Session, pool) -> None:
+    from app.services.wrapped_email import render_wrapped_email
+
+    league, owner, _ = pool
+    wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=owner)
+    wrapped.member_name = "<b>Owner</b>"
+    subject, html = render_wrapped_email(
+        wrapped, league_name="Pool & Friends", app_url="https://pool.example/"
+    )
+    assert "<b>Owner</b>" not in html
+    assert "&lt;b&gt;Owner&lt;/b&gt;" in html
+    assert "Pool &amp; Friends" in html
+    assert 'href="https://pool.example/wrapped"' in html
+    assert "Only you took CHI" in html

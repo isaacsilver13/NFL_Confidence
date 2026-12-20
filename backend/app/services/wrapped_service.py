@@ -643,6 +643,32 @@ def get_member_wrapped(db: Session, *, league: League, member: LeagueMember) -> 
     stats = members.get(member.user_id)
     if stats is None:
         raise NotFoundError("You are not a member of the active league.")
+    return _assemble(league, weeks, members, stats, is_final=is_final)
+
+
+def build_season_wrapped(db: Session, *, league: League) -> list[WrappedRead]:
+    """Every member's recap who played at least one week, for the end-of-season email.
+
+    Only once the regular season is final; before that there is nothing to send.
+    """
+    if not _season_is_final(db, league.season):
+        return []
+    weeks, members = _build_stats(db, league)
+    return [
+        _assemble(league, weeks, members, stats, is_final=True)
+        for stats in members.values()
+        if stats.weeks_played
+    ]
+
+
+def _assemble(
+    league: League,
+    weeks: list[NflWeek],
+    members: dict[uuid.UUID, _MemberStats],
+    stats: _MemberStats,
+    *,
+    is_final: bool,
+) -> WrappedRead:
     players = [s for s in members.values() if s.weeks_played]
     last_week = weeks[-1].week_number
 

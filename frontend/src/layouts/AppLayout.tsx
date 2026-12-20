@@ -2,6 +2,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { LogOut, Moon, Sun } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { fetchSessionBootstrap } from '@/api/session'
+import { fetchWrappedStatus } from '@/api/wrapped'
 import { Button } from '@/components/ui/Button'
 import { NflMark } from '@/components/nfl/NflMark'
 import { useAuth } from '@/features/auth/AuthContext'
@@ -34,11 +35,23 @@ export function AppLayout() {
     retry: false,
     staleTime: 5 * 60_000,
   })
+  const isMember = bootstrapData?.membership.status === 'member'
+  // The Wrapped tab appears once Week 18 is final; commissioners see it early as a preview.
+  const { data: wrappedStatus } = useQuery({
+    queryKey: ['wrapped', 'status'],
+    queryFn: fetchWrappedStatus,
+    enabled: isMember,
+    retry: false,
+    staleTime: 10 * 60_000,
+  })
+  const showWrapped = Boolean(wrappedStatus?.unlocked || wrappedStatus?.canPreview)
   const isCommissioner =
     bootstrapData?.membership.status === 'member' && bootstrapData.membership.role === 'owner'
-  const navLinks = isCommissioner
-    ? [...NAV_LINKS, { to: '/league-settings', label: 'Members' }]
-    : NAV_LINKS
+  const navLinks = [
+    ...NAV_LINKS,
+    ...(showWrapped ? [{ to: '/wrapped', label: 'Wrapped' }] : []),
+    ...(isCommissioner ? [{ to: '/league-settings', label: 'Members' }] : []),
+  ]
 
   async function handleSignOut() {
     await signOut()
