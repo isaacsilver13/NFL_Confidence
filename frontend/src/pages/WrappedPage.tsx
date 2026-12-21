@@ -711,6 +711,15 @@ const SLIDES: {
   { id: 'share', title: 'Share card', bg: NAVY, fg: CREAM, Component: ShareSlide },
 ]
 
+// Adds the Barlow fonts once, without holding up the page; the fallbacks show until they load.
+function loadBroadcastFonts() {
+  if (document.querySelector(`link[href="${FONT_HREF}"]`)) return
+  const link = document.createElement('link')
+  link.rel = 'stylesheet'
+  link.href = FONT_HREF
+  document.head.appendChild(link)
+}
+
 // Matches the wipe animation's length in WrappedPage.css.
 const WIPE_MS = 650
 
@@ -727,6 +736,7 @@ export function WrappedView({ data }: SlideProps) {
   const timer = useRef<number | undefined>(undefined)
   const pointer = useRef<{ x: number; y: number } | null>(null)
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(loadBroadcastFonts, [])
 
   const go = (next: number) => {
     if (next < 0 || next >= SLIDES.length || next === index) return
@@ -771,7 +781,6 @@ export function WrappedView({ data }: SlideProps) {
       aria-label="Your season wrapped"
       className="mx-auto flex w-full max-w-md flex-col gap-3"
     >
-      <link rel="stylesheet" href={FONT_HREF} precedence="default" />
       {data.isPreview ? (
         <p className="rounded-lg bg-warning-bg px-3 py-2 text-sm text-ink">
           Commissioner preview. Members can open theirs once the regular season is final.
