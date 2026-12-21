@@ -182,7 +182,7 @@ describe('WrappedPage', () => {
     expect(screen.queryByText(/Burned you most|Hardest miss|Gone\./)).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /next/i }))
-    const table = screen.getByRole('table', { name: /for and against each team/i })
+    const table = screen.getByRole('table', { name: /for and against teams/i })
     expect(table).toHaveTextContent('SEA12-1–+15')
 
     await user.click(screen.getByRole('button', { name: /next/i }))
