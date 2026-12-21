@@ -373,8 +373,8 @@ def test_wrapped_email_leaves_out_a_low_finish(db_session: Session, pool) -> Non
     wrapped.margin_score_total = -40
     _, html = render_wrapped_email(wrapped, league_name="Pool", app_url="https://pool.example")
     assert "Standing" not in html
-    assert "Record" not in html
-    assert "Margin score" not in html
+    assert "3-5" in html
+    assert "-40" in html
     assert "Points" in html
 
 
