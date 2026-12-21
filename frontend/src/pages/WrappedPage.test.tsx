@@ -91,6 +91,7 @@ const wrapped: Wrapped = {
       detail: 'Weeks you entered a full card.',
     },
   ],
+  profit: null,
   uniqueStats: [
     {
       key: 'solo_call',
@@ -190,5 +191,31 @@ describe('WrappedPage', () => {
     expect(
       await screen.findByText('Your season wrapped opens once Week 18 is final.'),
     ).toBeInTheDocument()
+  })
+
+  it('adds the profit slide only for members who came out ahead', async () => {
+    mockedFetchMyWrapped.mockResolvedValue({
+      ...wrapped,
+      profit: {
+        netCents: 3500,
+        winningsCents: 11000,
+        buyInsCents: 7500,
+        paidWeeks: [{ weekNumber: 6, place: 1, cents: 11000 }],
+      },
+    })
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByText('1 of 12')).toBeInTheDocument()
+    for (let step = 0; step < 10; step += 1) {
+      await user.click(screen.getByRole('button', { name: /next/i }))
+    }
+    expect(screen.getByText('+$35')).toBeInTheDocument()
+    expect(screen.getByText('Week 6 · 1st')).toBeInTheDocument()
+  })
+
+  it('has no profit slide for members who did not come out ahead', async () => {
+    mockedFetchMyWrapped.mockResolvedValue(wrapped)
+    renderPage()
+    expect(await screen.findByText('1 of 11')).toBeInTheDocument()
   })
 })

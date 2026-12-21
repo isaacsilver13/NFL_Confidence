@@ -53,6 +53,8 @@ def render_wrapped_email(
         )
     if wrapped.most_picked_team:
         rows.append(("Ride or die", wrapped.most_picked_team.team))
+    if wrapped.profit:
+        rows.append(("Weekly pot profit", f"+${wrapped.profit.net_cents / 100:,.2f}"))
     unique = wrapped.unique_stats[0] if wrapped.unique_stats else None
     unique_html = (
         f'<div style="background:{GOLD};color:{NAVY};border-radius:16px;padding:16px;'

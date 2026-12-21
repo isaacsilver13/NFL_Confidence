@@ -378,3 +378,22 @@ def test_highlights_only_show_where_the_member_beat_the_pool(db_session: Session
     ann_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=ann)
     # Ann matched Bea and Cal and trailed Owner, so she is never above the average.
     assert ann_wrapped.highlights == []
+
+
+def test_profit_shows_only_for_members_who_came_out_ahead(db_session: Session, pool) -> None:
+    league, owner, ann = pool
+    owner_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=owner)
+    # 4 entries a week: $20 / $10 / $10. Owner won both weeks; two $10 buy-ins.
+    assert owner_wrapped.profit is not None
+    assert owner_wrapped.profit.winnings_cents == 4000
+    assert owner_wrapped.profit.buy_ins_cents == 2000
+    assert owner_wrapped.profit.net_cents == 2000
+    assert [(w.week_number, w.place, w.cents) for w in owner_wrapped.profit.paid_weeks] == [
+        (1, 1, 2000),
+        (2, 1, 2000),
+    ]
+
+    _week(db_session, league.season, 18, WeekStatus.COMPLETE)
+    ann_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=ann)
+    # Ann tied two others for 2nd each week and split $20 three ways: a net loss, so no profit.
+    assert ann_wrapped.profit is None

@@ -80,6 +80,20 @@ class WrappedHighlightRead(CamelModel):
     detail: str
 
 
+class WrappedPaidWeekRead(CamelModel):
+    week_number: int
+    place: int
+    cents: int
+
+
+class WrappedProfitRead(CamelModel):
+    # Weekly pot money for the regular season: prizes won minus a buy-in for each week entered.
+    net_cents: int
+    winnings_cents: int
+    buy_ins_cents: int
+    paid_weeks: list[WrappedPaidWeekRead] = []
+
+
 class WrappedPersonaRead(CamelModel):
     title: str
     reason: str
@@ -122,4 +136,6 @@ class WrappedRead(CamelModel):
     persona: WrappedPersonaRead
     unique_stats: list[WrappedUniqueStatRead] = []
     highlights: list[WrappedHighlightRead] = []
+    # Present only when the member came out ahead; nobody sees a loss.
+    profit: WrappedProfitRead | None = None
     awards: list[WrappedAwardRead] = []

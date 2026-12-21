@@ -559,6 +559,45 @@ function AwardsSlide({ data }: SlideProps) {
   )
 }
 
+function dollars(cents: number): string {
+  return `$${(cents / 100).toLocaleString(undefined, {
+    minimumFractionDigits: cents % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`
+}
+
+function ProfitSlide({ data }: SlideProps) {
+  const profit = data.profit
+  if (!profit) return null
+  return (
+    <div className="flex flex-col gap-5">
+      <Kicker color={NAVY}>You came out ahead</Kicker>
+      <div>
+        <p className="wr-display text-7xl leading-none">+{dollars(profit.netCents)}</p>
+        <p className="mt-2 text-lg font-semibold">
+          {dollars(profit.winningsCents)} won in weekly pots, minus {dollars(profit.buyInsCents)} in
+          buy-ins.
+        </p>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {profit.paidWeeks.map((week) => (
+          <li
+            key={`${week.weekNumber}-${week.place}`}
+            className="flex justify-between border-t-2 pt-2 text-base"
+            style={{ borderColor: NAVY }}
+          >
+            <span className="font-extrabold">
+              Week {week.weekNumber} · {ordinal(week.place)}
+            </span>
+            <span>{dollars(week.cents)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs">Regular-season weekly pots only. The playoff pool isn't included.</p>
+    </div>
+  )
+}
+
 function shareRows(data: Wrapped): [string, string][] {
   const rows: [string, string][] = [
     ['Points', data.totalPoints.toLocaleString()],
@@ -708,6 +747,7 @@ const SLIDES: {
   { id: 'teams', title: 'Team by team', bg: NAVY, fg: CREAM, Component: TeamsSlide },
   { id: 'only-you', title: 'Only you', bg: GOLD, fg: NAVY, Component: OnlyYouSlide },
   { id: 'awards', title: "Pool's awards", bg: NAVY, fg: CREAM, Component: AwardsSlide },
+  { id: 'profit', title: 'You came out ahead', bg: GOLD, fg: NAVY, Component: ProfitSlide },
   { id: 'share', title: 'Share card', bg: NAVY, fg: CREAM, Component: ShareSlide },
 ]
 
@@ -732,6 +772,11 @@ const KEEPS_ITS_OWN_TAPS = 'a, button, input, select, textarea, table'
 
 export function WrappedView({ data }: SlideProps) {
   const [index, setIndex] = useState(0)
+  // The profit slide only exists for members who came out ahead.
+  const slides = useMemo(
+    () => SLIDES.filter((item) => item.id !== 'profit' || data.profit),
+    [data.profit],
+  )
   const [leaving, setLeaving] = useState<{ index: number; forward: boolean } | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const pointer = useRef<{ x: number; y: number } | null>(null)
@@ -739,7 +784,7 @@ export function WrappedView({ data }: SlideProps) {
   useEffect(loadBroadcastFonts, [])
 
   const go = (next: number) => {
-    if (next < 0 || next >= SLIDES.length || next === index) return
+    if (next < 0 || next >= slides.length || next === index) return
     window.clearTimeout(timer.current)
     if (prefersReducedMotion()) {
       setLeaving(null)
@@ -771,10 +816,10 @@ export function WrappedView({ data }: SlideProps) {
     }
   }
 
-  const current = SLIDES[index]
+  const current = slides[index]
   const shown = leaving ? [leaving.index, index] : [index]
   const isFirst = index === 0
-  const isLast = index === SLIDES.length - 1
+  const isLast = index === slides.length - 1
   return (
     <section
       aria-roledescription="carousel"
@@ -793,7 +838,7 @@ export function WrappedView({ data }: SlideProps) {
         onPointerUp={onPointerUp}
       >
         {shown.map((slideIndex) => {
-          const slide = SLIDES[slideIndex]
+          const slide = slides[slideIndex]
           const isCurrent = slideIndex === index
           let motion = 'wr-still'
           if (leaving) {
@@ -806,7 +851,7 @@ export function WrappedView({ data }: SlideProps) {
               key={slide.id}
               role="group"
               aria-roledescription="slide"
-              aria-label={`${slideIndex + 1} of ${SLIDES.length}: ${slide.title}`}
+              aria-label={`${slideIndex + 1} of ${slides.length}: ${slide.title}`}
               aria-hidden={isCurrent ? undefined : true}
               inert={!isCurrent}
               className={`${motion} absolute inset-0 flex flex-col overflow-y-auto px-6 pt-14 pb-8`}
@@ -823,7 +868,7 @@ export function WrappedView({ data }: SlideProps) {
           )
         })}
         <div className="absolute top-5 right-6 left-6 z-10 flex gap-1" aria-hidden="true">
-          {SLIDES.map((item, itemIndex) => (
+          {slides.map((item, itemIndex) => (
             <div
               key={item.id}
               className="h-1.5 flex-1 -skew-x-[20deg]"
@@ -843,7 +888,7 @@ export function WrappedView({ data }: SlideProps) {
           Back
         </button>
         <p className="text-sm text-ink-muted dark:text-night-muted" aria-live="polite">
-          {index + 1} of {SLIDES.length}
+          {index + 1} of {slides.length}
         </p>
         {isLast ? (
           <Link

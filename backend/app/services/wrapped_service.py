@@ -29,8 +29,10 @@ from app.repositories import nfl_week_repository
 from app.schemas.wrapped import (
     WrappedAwardRead,
     WrappedHighlightRead,
+    WrappedPaidWeekRead,
     WrappedPersonaRead,
     WrappedPickRead,
+    WrappedProfitRead,
     WrappedRead,
     WrappedStatusRead,
     WrappedTeamRead,
@@ -38,6 +40,7 @@ from app.schemas.wrapped import (
     WrappedWeekRead,
 )
 from app.services import picks_service
+from app.services.member_payment_service import MEMBER_FEE_CENTS, prize_split_cents
 
 # A winning pick counts as "lonely" when at most this share of the game's pickers made it.
 LONELY_SHARE = 0.25
@@ -92,6 +95,10 @@ class _MemberStats:
     # Every scored point in the season, entered weeks or not, as the standings count them.
     season_points: int = 0
     season_rank: int | None = None
+    # Weekly pot money: buy-ins paid and prizes won, in cents, plus each paying week.
+    buy_ins_cents: int = 0
+    winnings_cents: int = 0
+    paid_weeks: list[WrappedPaidWeekRead] = field(default_factory=list)
     teams: dict[str, WrappedTeamRead] = field(default_factory=dict)
 
     @property
@@ -117,6 +124,36 @@ def get_status(db: Session, *, league: League, member: LeagueMember) -> WrappedS
         can_preview=member.role == LeagueRole.OWNER,
         unlocks_after_week=LAST_REGULAR_SEASON_WEEK,
     )
+
+
+def _pay_week(
+    week_number: int,
+    points: dict[uuid.UUID, int],
+    results: dict[tuple[uuid.UUID, uuid.UUID | None], WeeklyResult],
+    week_id: uuid.UUID,
+    members: dict[uuid.UUID, "_MemberStats"],
+) -> None:
+    """Pay a week's top three from its pot, as the app's pot display splits it.
+
+    Each entry is one buy-in. Members tied on a place share the prizes of the places
+    they cover, split evenly.
+    """
+    prizes = list(prize_split_cents(len(points)))
+    by_rank: dict[int, list[uuid.UUID]] = defaultdict(list)
+    for user_id in points:
+        rank = results[(week_id, user_id)].weekly_rank
+        if rank is not None and rank <= len(prizes):
+            by_rank[rank].append(user_id)
+    for rank, user_ids in by_rank.items():
+        covered = prizes[rank - 1 : rank - 1 + len(user_ids)]
+        share = sum(covered) // len(user_ids)
+        if share <= 0:
+            continue
+        for user_id in user_ids:
+            members[user_id].winnings_cents += share
+            members[user_id].paid_weeks.append(
+                WrappedPaidWeekRead(week_number=week_number, place=rank, cents=share)
+            )
 
 
 def _competition_ranks(values: dict[uuid.UUID, int]) -> dict[uuid.UUID, int]:
@@ -238,6 +275,7 @@ def _build_stats(
         }
         if not points:
             continue
+        _pay_week(week.week_number, points, results, week.id, members)
         pool_average = sum(points.values()) / len(points)
         pool_margin = sum(margin_by_week[(uid, week.week_number)] for uid in points) / len(points)
         for user_id, user_points in points.items():
@@ -257,6 +295,7 @@ def _build_stats(
                     pool_average_margin_score=round(pool_margin, 1),
                 )
             )
+            stats.buy_ins_cents += MEMBER_FEE_CENTS
             if result.weekly_rank == 1:
                 stats.weekly_wins += 1
             if result.weekly_rank is not None and result.weekly_rank <= 3:
@@ -969,5 +1008,16 @@ def _assemble(
         ),
         unique_stats=_unique_stats(stats, players),
         highlights=_highlights(stats, players),
+        profit=(
+            WrappedProfitRead(
+                net_cents=stats.winnings_cents - stats.buy_ins_cents,
+                winnings_cents=stats.winnings_cents,
+                buy_ins_cents=stats.buy_ins_cents,
+                paid_weeks=stats.paid_weeks,
+            )
+            # Shown only to members who came out ahead.
+            if stats.winnings_cents > stats.buy_ins_cents
+            else None
+        ),
         awards=_awards(players),
     )

@@ -68,6 +68,14 @@ export interface WrappedHighlight {
   detail: string
 }
 
+// Weekly pot money for the regular season; the server sends it only when the net is positive.
+export interface WrappedProfit {
+  netCents: number
+  winningsCents: number
+  buyInsCents: number
+  paidWeeks: { weekNumber: number; place: number; cents: number }[]
+}
+
 export interface Wrapped {
   season: number
   memberId: string
@@ -104,5 +112,6 @@ export interface Wrapped {
   persona: { title: string; reason: string }
   uniqueStats: WrappedUniqueStat[]
   highlights: WrappedHighlight[]
+  profit: WrappedProfit | null
   awards: WrappedAward[]
 }
