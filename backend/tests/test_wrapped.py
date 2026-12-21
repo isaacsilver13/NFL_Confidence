@@ -361,6 +361,23 @@ def test_wrapped_email_escapes_member_text(db_session: Session, pool) -> None:
     assert "Only you took CHI" in html
 
 
+def test_wrapped_email_leaves_out_a_low_finish(db_session: Session, pool) -> None:
+    from app.services.wrapped_email import render_wrapped_email
+
+    league, owner, _ = pool
+    wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=owner)
+    _, html = render_wrapped_email(wrapped, league_name="Pool", app_url="https://pool.example")
+    assert "Standing" in html
+    wrapped.season_rank = wrapped.member_count
+    wrapped.correct_picks, wrapped.incorrect_picks = 3, 5
+    wrapped.margin_score_total = -40
+    _, html = render_wrapped_email(wrapped, league_name="Pool", app_url="https://pool.example")
+    assert "Standing" not in html
+    assert "Record" not in html
+    assert "Margin score" not in html
+    assert "Points" in html
+
+
 def test_highlights_only_show_where_the_member_beat_the_pool(db_session: Session, pool) -> None:
     league, owner, ann = pool
     owner_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=owner)

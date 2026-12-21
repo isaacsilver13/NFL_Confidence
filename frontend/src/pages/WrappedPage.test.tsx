@@ -151,8 +151,8 @@ describe('WrappedPage', () => {
 
     await user.click(screen.getByRole('button', { name: /next/i }))
     expect(screen.getByText('Points a week')).toBeInTheDocument()
-    expect(screen.getByText('71%')).toBeInTheDocument()
-    expect(screen.getByText('79%')).toBeInTheDocument()
+    // Avery's top 3 picks hit less often than the pool's, so that stat stays off the page.
+    expect(screen.queryByText('71%')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /next/i }))
     expect(screen.getByText('One thing you did better than most.')).toBeInTheDocument()
@@ -177,12 +177,13 @@ describe('WrappedPage', () => {
     expect(screen.getByText("That's you")).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('16 points on TB. Week 2. Gone.')).toBeInTheDocument()
-    expect(screen.getByText('−5 points')).toBeInTheDocument()
+    expect(screen.getByText('JAX paid you 20 points.')).toBeInTheDocument()
+    expect(screen.getByText('Ride or die')).toBeInTheDocument()
+    expect(screen.queryByText(/Burned you most|Hardest miss|Gone\./)).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /next/i }))
     const table = screen.getByRole('table', { name: /for and against each team/i })
-    expect(table).toHaveTextContent('SEA12-11-1+15')
+    expect(table).toHaveTextContent('SEA12-1–+15')
 
     await user.click(screen.getByRole('button', { name: /next/i }))
     expect(screen.getByText('Only you took ARI')).toBeInTheDocument()
@@ -195,6 +196,39 @@ describe('WrappedPage', () => {
     expect(screen.getByText('The Metronome')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /save image/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /done/i })).toHaveAttribute('href', '/')
+  })
+
+  it('shows a low finisher only the good parts of their season', async () => {
+    mockedFetchMyWrapped.mockResolvedValue({
+      ...wrapped,
+      seasonRank: 20,
+      correctPicks: 70,
+      incorrectPicks: 90,
+      averagePoints: 50,
+      weeksAbovePoolAverage: 0,
+      marginScoreTotal: -300,
+      weeks: [
+        week(1, { seasonRank: 20, weeklyRank: 18, points: 50, marginScore: -200 }),
+        week(2, { seasonRank: 20, weeklyRank: 19, points: 55, marginScore: -100 }),
+      ],
+      highlights: [],
+    })
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByText('Avery, your season, wrapped.')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('Your best week')).toBeInTheDocument()
+    expect(screen.getByText('117')).toBeInTheDocument()
+    expect(screen.queryByText('20TH')).not.toBeInTheDocument()
+    expect(screen.queryByText('70-90')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('1,126 points, week by week')).toBeInTheDocument()
+
+    // No head to head, climb, weekly finish or line score: none of them is good news here.
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText(/Only you, of 18, took them over SEA/)).toBeInTheDocument()
   })
 
   it('explains when the wrapped is not open yet', async () => {

@@ -34,19 +34,14 @@ def render_wrapped_email(
     """Subject and HTML body for one member's season wrapped email."""
     first_name = wrapped.member_name.split(" ")[0] or wrapped.member_name
     subject = f"{first_name}, your {wrapped.season} {league_name} season, wrapped"
-    rows = [
-        ("Points", f"{wrapped.total_points:,}"),
-        (
-            "Standing",
-            (
-                f"{_ordinal(wrapped.season_rank)} of {wrapped.member_count}"
-                if wrapped.season_rank
-                else "Unranked"
-            ),
-        ),
-        ("Record", f"{wrapped.correct_picks}-{wrapped.incorrect_picks}"),
-        ("Margin score", f"{wrapped.margin_score_total:+,}"),
-    ]
+    # Only good news goes in: a standing in the top half, a winning record, a positive margin.
+    rows = [("Points", f"{wrapped.total_points:,}")]
+    if wrapped.season_rank and wrapped.season_rank <= -(-wrapped.member_count // 2):
+        rows.append(("Standing", f"{_ordinal(wrapped.season_rank)} of {wrapped.member_count}"))
+    if wrapped.correct_picks > wrapped.incorrect_picks:
+        rows.append(("Record", f"{wrapped.correct_picks}-{wrapped.incorrect_picks}"))
+    if wrapped.margin_score_total > 0:
+        rows.append(("Margin score", f"{wrapped.margin_score_total:+,}"))
     if wrapped.best_week:
         rows.append(
             ("Best week", f"Week {wrapped.best_week.week_number}, {wrapped.best_week.points} pts")
@@ -100,8 +95,8 @@ def render_wrapped_email(
         f'<p style="margin:20px 0 0"><a href="{link}" style="display:inline-block;'
         f"background:{NAVY};color:{CREAM};padding:12px 20px;border-radius:999px;"
         'font-weight:800;text-decoration:none">See your full season wrapped</a></p>'
-        f'<p style="margin:12px 0 0;color:{NAVY};font-size:12px">Your climb, margin score '
-        "chart, team-by-team record and the pool's awards are in the app.</p>"
+        f'<p style="margin:12px 0 0;color:{NAVY};font-size:12px">Your week-by-week charts, '
+        "your best teams and the pool's awards are in the app.</p>"
         "</div></div>"
     )
     return subject, html

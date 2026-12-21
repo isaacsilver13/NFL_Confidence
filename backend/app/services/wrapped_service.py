@@ -832,12 +832,6 @@ def _unique_stats(stats: _MemberStats, players: list[_MemberStats]) -> list[Wrap
         "{n} points from {team} picks, {record} overall.",
     )
     team_lead(
-        "team_curse",
-        "No one lost more to {team}",
-        lambda team: team.points_lost,
-        "{n} points gone on {team} misses. Maybe next year.",
-    )
-    team_lead(
         "team_fade",
         "No one faded {team} more",
         lambda team: team.wins_against,
