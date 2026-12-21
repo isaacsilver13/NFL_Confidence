@@ -1,0 +1,81 @@
+/* Season wrapped, Broadcast look: TV score graphics with diagonal wipes between slides. */
+.wr-stage {
+  font-family: Barlow, 'Helvetica Neue', Arial, sans-serif;
+}
+
+.wr-display {
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.wr-label {
+  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* The next slide wipes in on a slant; going back, the slide wipes out the same way. */
+.wr-wipe-in {
+  animation: wr-wipe-in 650ms cubic-bezier(0.7, 0, 0.2, 1) both;
+}
+
+.wr-wipe-out {
+  animation: wr-wipe-out 650ms cubic-bezier(0.7, 0, 0.2, 1) both;
+}
+
+@keyframes wr-wipe-in {
+  from {
+    clip-path: polygon(100% 0, 100% 0, 100% 100%, 140% 100%);
+  }
+  to {
+    clip-path: polygon(-40% 0, 100% 0, 100% 100%, 0 100%);
+  }
+}
+
+@keyframes wr-wipe-out {
+  from {
+    clip-path: polygon(-40% 0, 100% 0, 100% 100%, 0 100%);
+  }
+  to {
+    clip-path: polygon(100% 0, 100% 0, 100% 100%, 140% 100%);
+  }
+}
+
+/* Each block of the new slide slides in on a slant, one after another. */
+.wr-enter > * > * {
+  animation: wr-line-in 450ms cubic-bezier(0.2, 0.9, 0.2, 1) 300ms both;
+}
+
+.wr-enter > * > *:nth-child(2) {
+  animation-delay: 380ms;
+}
+
+.wr-enter > * > *:nth-child(3) {
+  animation-delay: 460ms;
+}
+
+.wr-enter > * > *:nth-child(n + 4) {
+  animation-delay: 540ms;
+}
+
+@keyframes wr-line-in {
+  from {
+    opacity: 0;
+    transform: translateX(-48px) skewX(-10deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wr-wipe-in,
+  .wr-wipe-out,
+  .wr-enter > * > * {
+    animation: none;
+  }
+}
