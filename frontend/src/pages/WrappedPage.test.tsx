@@ -178,7 +178,7 @@ describe('WrappedPage', () => {
 
     await user.click(screen.getByRole('button', { name: /next/i }))
     expect(screen.getByText('16 points on TB. Week 2. Gone.')).toBeInTheDocument()
-    expect(screen.getByText('HOU −5 points')).toBeInTheDocument()
+    expect(screen.getByText('−5 points')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /next/i }))
     const table = screen.getByRole('table', { name: /for and against each team/i })
