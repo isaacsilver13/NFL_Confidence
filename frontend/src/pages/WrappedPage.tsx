@@ -55,7 +55,11 @@ interface SlideProps {
 }
 
 function Kicker({ children, color }: { children: React.ReactNode; color?: string }) {
-  return <p className="wr-label text-base" style={{ color: color ?? GOLD }}>{children}</p>
+  return (
+    <p className="wr-label text-base" style={{ color: color ?? GOLD }}>
+      {children}
+    </p>
+  )
 }
 
 function StatTile({ big, label }: { big: string; label: string }) {
