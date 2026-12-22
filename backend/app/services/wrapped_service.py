@@ -964,7 +964,30 @@ def _assemble(
         (pick for pick in decided if not pick.won),
         key=lambda pick: (-pick.confidence, pick.week_number),
     )
-    teams = sorted(stats.teams.values(), key=lambda t: (-(t.picked_for + t.picked_against), t.team))
+    # The pool's record in each team's games, every member's picks for and against it together.
+    pool_records: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for player in players:
+        for record in player.teams.values():
+            pool_records[record.team][0] += record.wins_for + record.wins_against
+            pool_records[record.team][1] += record.losses_for + record.losses_against
+
+    def with_pool(team: WrappedTeamRead) -> WrappedTeamRead:
+        wins, losses = pool_records[team.team]
+        rate = round(wins / (wins + losses), 3) if wins + losses else None
+        return team.model_copy(update={"pool_hit_rate": rate})
+
+    teams = sorted(
+        (with_pool(team) for team in stats.teams.values()),
+        key=lambda t: (-(t.picked_for + t.picked_against), t.team),
+    )
+    solo_hits = sorted(
+        (
+            pick
+            for pick in decided
+            if pick.won and pick.pickers == 1 and pick.game_pickers >= LONELY_MIN_GAME_PICKERS
+        ),
+        key=lambda pick: (-pick.confidence, pick.week_number),
+    )
     picked_teams = [team for team in teams if team.picked_for]
     return WrappedRead(
         season=league.season,
@@ -989,6 +1012,17 @@ def _assemble(
         weeks=stats.weeks,
         lonely_hits=stats.lonely_hits[:3],
         lonely_hit_count=len(stats.lonely_hits),
+        solo_hits=[
+            WrappedPickRead(
+                week_number=pick.week_number,
+                team=pick.team,
+                opponent=pick.opponent,
+                confidence=pick.confidence,
+                pickers=pick.pickers,
+                game_pickers=pick.game_pickers,
+            )
+            for pick in solo_hits
+        ],
         biggest_misses=[_pick_read(pick) for pick in misses[:3]],
         big_swing_hits=stats.big_swing_hits,
         big_swing_picks=stats.big_swing_picks,

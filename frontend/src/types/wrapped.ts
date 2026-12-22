@@ -39,6 +39,8 @@ export interface WrappedTeam {
   lossesAgainst: number
   pointsEarned: number
   pointsLost: number
+  // How often the whole pool's picks in this team's games hit; null when none were decided.
+  poolHitRate?: number | null
 }
 
 export interface WrappedAward {
@@ -97,6 +99,8 @@ export interface Wrapped {
   weeks: WrappedWeek[]
   lonelyHits: WrappedPick[]
   lonelyHitCount: number
+  // Wins where this member was the only one in the pool to take that team.
+  soloHits: WrappedPick[]
   biggestMisses: WrappedPick[]
   bigSwingHits: number
   bigSwingPicks: number

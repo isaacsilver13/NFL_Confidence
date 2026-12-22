@@ -50,6 +50,9 @@ class WrappedTeamRead(CamelModel):
     losses_against: int = 0
     points_earned: int = 0
     points_lost: int = 0
+    # How often the whole pool's decided picks in this team's games hit, for and against
+    # together; None when nobody's pick in those games was decided.
+    pool_hit_rate: float | None = None
 
 
 class WrappedAwardRead(CamelModel):
@@ -120,6 +123,8 @@ class WrappedRead(CamelModel):
     weeks: list[WrappedWeekRead] = []
     lonely_hits: list[WrappedPickRead] = []
     lonely_hit_count: int = 0
+    # Wins where this member was the only one in the pool to take that team.
+    solo_hits: list[WrappedPickRead] = []
     biggest_misses: list[WrappedPickRead] = []
     # The member's three highest confidence values each week.
     big_swing_hits: int = 0

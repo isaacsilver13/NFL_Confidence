@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,6 +39,7 @@ const team = (name: string, pickedFor: number) => ({
   lossesAgainst: 1,
   pointsEarned: 20,
   pointsLost: 5,
+  poolHitRate: 0.6,
 })
 
 const wrapped: Wrapped = {
@@ -64,6 +65,9 @@ const wrapped: Wrapped = {
     { weekNumber: 8, team: 'ARI', opponent: 'SEA', confidence: 6, pickers: 1, gamePickers: 18 },
   ],
   lonelyHitCount: 1,
+  soloHits: [
+    { weekNumber: 8, team: 'ARI', opponent: 'SEA', confidence: 6, pickers: 1, gamePickers: 18 },
+  ],
   biggestMisses: [
     { weekNumber: 2, team: 'TB', opponent: 'ATL', confidence: 16, pickers: 0, gamePickers: 0 },
   ],
@@ -155,7 +159,14 @@ describe('WrappedPage', () => {
     expect(screen.getByText('+4')).toBeInTheDocument()
 
     await next()
+    expect(
+      screen.getByRole('heading', { name: 'Above the pool average in 2 of 2 weeks' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: /Week 1: you 80, pool 60/ })).toBeInTheDocument()
+
+    await next()
     expect(screen.getByRole('heading', { name: 'Weeks 1 to 2 lit it up' })).toBeInTheDocument()
+    expect(screen.getByText('How margin score works')).toBeInTheDocument()
     expect(
       screen.getByRole('img', { name: 'Margin each week: Week 1 +500, Week 2 -5' }),
     ).toBeInTheDocument()
@@ -176,6 +187,8 @@ describe('WrappedPage', () => {
     expect(
       screen.getByText('17 members took SEA. You put 6 points on ARI, and they won.'),
     ).toBeInTheDocument()
+    expect(screen.getByText('The only one in the pool who got it right')).toBeInTheDocument()
+    expect(screen.getByText('ARI over SEA · Week 8')).toBeInTheDocument()
 
     await next()
     expect(screen.getByText('Ride or die')).toBeInTheDocument()
@@ -187,7 +200,15 @@ describe('WrappedPage', () => {
 
     await next()
     const table = screen.getByRole('table', { name: /for and against each team/i })
-    expect(table).toHaveTextContent('SEA12-11-1+15')
+    expect(table).toHaveTextContent('SEA12-11-113-287%60%+15')
+    const firstTeam = () => within(table).getAllByRole('row')[1]
+    expect(firstTeam()).toHaveTextContent(/^SEA/)
+    await user.click(within(table).getByRole('button', { name: 'Team' }))
+    expect(firstTeam()).toHaveTextContent(/^BUF/)
+    expect(within(table).getByRole('columnheader', { name: /Team/ })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    )
 
     await next()
     expect(screen.getByText('Only you took ARI')).toBeInTheDocument()
@@ -205,6 +226,7 @@ describe('WrappedPage', () => {
     expect(screen.getByText('The Metronome · 2026')).toBeInTheDocument()
     expect(screen.getByText('Winning weeks')).toBeInTheDocument()
     expect(screen.getByText('+495 margin')).toBeInTheDocument()
+    expect(screen.getByText('Only you got right')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /save image/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /done/i })).toHaveAttribute('href', '/')
   })
@@ -262,6 +284,15 @@ describe('WrappedPage', () => {
     expect(screen.queryByText(/20TH|of 26/)).not.toBeInTheDocument()
   })
 
+  it('gives a badge to members who played every week', async () => {
+    mockedFetchMyWrapped.mockResolvedValue({ ...wrapped, weeksPlayed: 14 })
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByText('Avery, your season, wrapped.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /next/i }))
+    expect(screen.getByText('Played every week')).toBeInTheDocument()
+  })
+
   it('explains when the wrapped is not open yet', async () => {
     mockedFetchMyWrapped.mockRejectedValue(
       new ApiError(403, 'forbidden', 'Your season wrapped opens once Week 18 is final.'),
@@ -284,8 +315,8 @@ describe('WrappedPage', () => {
     })
     const user = userEvent.setup()
     renderPage()
-    expect(await screen.findByText('1 of 14')).toBeInTheDocument()
-    for (let step = 0; step < 11; step += 1) {
+    expect(await screen.findByText('1 of 15')).toBeInTheDocument()
+    for (let step = 0; step < 12; step += 1) {
       await user.click(screen.getByRole('button', { name: /next/i }))
     }
     expect(screen.getByText('+$35')).toBeInTheDocument()
@@ -295,6 +326,6 @@ describe('WrappedPage', () => {
   it('has no profit slide for members who did not come out ahead', async () => {
     mockedFetchMyWrapped.mockResolvedValue(wrapped)
     renderPage()
-    expect(await screen.findByText('1 of 13')).toBeInTheDocument()
+    expect(await screen.findByText('1 of 14')).toBeInTheDocument()
   })
 })

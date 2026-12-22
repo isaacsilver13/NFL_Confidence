@@ -439,3 +439,20 @@ def test_climber_title_needs_a_top_half_finish() -> None:
 
     assert title(high) == "The Steady Climber"
     assert title(low) == "The Grinder"
+
+
+def test_solo_hits_and_pool_records_by_team(db_session: Session, pool) -> None:
+    league, owner, _ = pool
+    wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=owner)
+
+    # Owner alone took CHI and ARI, and both won; the bigger confidence comes first.
+    assert [(hit.team, hit.confidence, hit.game_pickers) for hit in wrapped.solo_hits] == [
+        ("CHI", 2, 4),
+        ("ARI", 1, 4),
+    ]
+    teams = {team.team: team for team in wrapped.teams}
+    # Every pick in the KC game hit; in the ARI game only the owner's did.
+    assert teams["KC"].pool_hit_rate == 1.0
+    assert teams["ARI"].pool_hit_rate == 0.25
+    # The DAL and NYG tie decided nothing.
+    assert teams["DAL"].pool_hit_rate is None
