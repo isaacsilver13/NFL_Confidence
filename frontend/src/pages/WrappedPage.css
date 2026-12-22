@@ -1,0 +1,296 @@
+/*
+  Season wrapped, Stadium night 3: one stadium scoreboard on every page. Colors, faces and
+  timings follow the design-lab handoff (wrapped-motion-spec.md and wrapped-timing.json).
+*/
+.wr-stage {
+  /* Springs sampled from closed-form curves; damping 0.8 for pages, 0.5 for letters. */
+  --wr-spring-fold: linear(
+    0,
+    0.012,
+    0.046,
+    0.094,
+    0.153,
+    0.218,
+    0.287,
+    0.357,
+    0.426,
+    0.492,
+    0.556,
+    0.615,
+    0.67,
+    0.72,
+    0.765,
+    0.805,
+    0.84,
+    0.871,
+    0.898,
+    0.921,
+    0.941,
+    0.958,
+    0.971,
+    0.982,
+    0.991,
+    0.999,
+    1.004,
+    1.008,
+    1.011,
+    1.013,
+    1.014,
+    1.015,
+    1.015,
+    1.015,
+    1.014,
+    1.014,
+    1.013,
+    1.012,
+    1.011,
+    1.009,
+    1
+  );
+  --wr-spring-letter: linear(
+    0,
+    0.032,
+    0.116,
+    0.235,
+    0.373,
+    0.517,
+    0.657,
+    0.786,
+    0.898,
+    0.99,
+    1.061,
+    1.112,
+    1.144,
+    1.16,
+    1.162,
+    1.154,
+    1.139,
+    1.118,
+    1.095,
+    1.072,
+    1.049,
+    1.029,
+    1.012,
+    0.998,
+    0.987,
+    0.98,
+    0.975,
+    0.974,
+    0.974,
+    0.976,
+    0.978,
+    0.982,
+    0.986,
+    0.99,
+    0.993,
+    0.996,
+    0.999,
+    1.001,
+    1.003,
+    1.004,
+    1
+  );
+  perspective: 1400px;
+  background: #0c0e0d;
+  color: #f2eee3;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.wr-page {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 0;
+  backface-visibility: hidden;
+  background-color: #0c0e0d;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1.3px);
+  background-size: 4px 4px;
+}
+
+.wr-label,
+.wr-headline {
+  font-family: 'Saira Condensed', 'Arial Narrow', sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.wr-headline {
+  letter-spacing: 0.02em;
+  color: #f2eee3;
+}
+
+.wr-panel {
+  position: relative;
+  background: #121514;
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 1px #2a302c;
+  border-radius: 4px;
+}
+
+.wr-led {
+  color: #ffc566;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 800;
+  text-shadow: 0 0 6px rgba(255, 197, 102, 0.3);
+}
+
+/* LED dot screen, over amber hero numbers only. */
+.wr-dots {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(transparent 1.2px, rgba(0, 0, 0, 0.3) 1.6px);
+  background-size: 3px 3px;
+  pointer-events: none;
+}
+
+.wr-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: 3px;
+  background: linear-gradient(#3a3a3a 0 49.5%, #0a0a0a 49.5% 50.5%, #2e2e2e 50.5%);
+  color: #fff;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.wr-bulb,
+.wr-bulb-off {
+  background: #3a2a10;
+}
+
+.wr-bulb-on {
+  background: #ffb547;
+  box-shadow: 0 0 6px rgba(255, 181, 71, 0.6);
+}
+
+/* Page moves: the flap fold, hinged on the top edge. */
+.wr-fold-in {
+  animation: wr-fold-in 540ms var(--wr-spring-fold) both;
+}
+
+.wr-fold-out {
+  animation: wr-fold-out 420ms cubic-bezier(0.55, 0, 1, 0.45) both;
+}
+
+.wr-fold-back-in {
+  animation: wr-fold-back-in 540ms var(--wr-spring-fold) both;
+}
+
+.wr-fold-back-out {
+  animation: wr-fold-back-out 420ms cubic-bezier(0.55, 0, 1, 0.45) both;
+}
+
+@keyframes wr-fold-in {
+  from {
+    transform: rotateX(-92deg);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes wr-fold-out {
+  from {
+    transform: none;
+  }
+  to {
+    transform: rotateX(92deg);
+  }
+}
+
+@keyframes wr-fold-back-in {
+  from {
+    transform: rotateX(92deg);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes wr-fold-back-out {
+  from {
+    transform: none;
+  }
+  to {
+    transform: rotateX(-92deg);
+  }
+}
+
+/* Beats on the page being shown. Each element's own style is its finished look. */
+.wr-live .wr-tile {
+  animation: wr-flap 360ms var(--wr-spring-letter) backwards;
+}
+
+.wr-live .wr-tile.wr-still {
+  animation: none;
+}
+
+@keyframes wr-flap {
+  from {
+    transform: perspective(300px) rotateX(-90deg);
+  }
+}
+
+.wr-live .wr-bulb-on {
+  animation: wr-lamp 1ms linear backwards;
+}
+
+@keyframes wr-lamp {
+  from {
+    background: #3a2a10;
+    box-shadow: none;
+  }
+}
+
+.wr-live .wr-cuton {
+  animation: wr-cuton 1ms linear backwards;
+}
+
+@keyframes wr-cuton {
+  from {
+    visibility: hidden;
+  }
+}
+
+.wr-live .wr-draw {
+  animation: wr-draw 600ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+@keyframes wr-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+}
+
+/* Weekly margin columns grow up from the baseline, or down from it when below zero. */
+.wr-grow {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.wr-grow-down {
+  transform-origin: 50% 0;
+}
+
+.wr-live .wr-grow {
+  animation: wr-grow 420ms var(--wr-spring-fold) backwards;
+}
+
+@keyframes wr-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* Reduce Motion: every page change is a cut and everything shows in its final state. */
+@media (prefers-reduced-motion: reduce) {
+  .wr-stage,
+  .wr-stage * {
+    animation: none !important;
+  }
+}

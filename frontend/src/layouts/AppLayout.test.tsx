@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchSessionBootstrap } from '@/api/session'
+import { fetchWrappedStatus } from '@/api/wrapped'
 import { AuthContext } from '@/features/auth/AuthContext'
 import { ThemeProvider } from '@/features/theme/ThemeProvider'
 import type { User } from '@/types/auth'
@@ -13,7 +14,12 @@ vi.mock('@/api/session', () => ({
   fetchSessionBootstrap: vi.fn(),
 }))
 
+vi.mock('@/api/wrapped', () => ({
+  fetchWrappedStatus: vi.fn(),
+}))
+
 const mockedFetchSessionBootstrap = vi.mocked(fetchSessionBootstrap)
+const mockedFetchWrappedStatus = vi.mocked(fetchWrappedStatus)
 
 const user: User = {
   id: 'user-1',
@@ -58,6 +64,12 @@ function renderLayout(membership: SessionBootstrap['membership']) {
 describe('AppLayout commissioner navigation', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockedFetchWrappedStatus.mockResolvedValue({
+      season: 2026,
+      unlocked: false,
+      canPreview: false,
+      unlocksAfterWeek: 18,
+    })
     localStorage.clear()
     document.documentElement.className = ''
   })
@@ -91,5 +103,36 @@ describe('AppLayout commissioner navigation', () => {
     expect(nav).toHaveClass('flex-nowrap')
     expect(nav).not.toHaveClass('flex-wrap')
     expect(screen.getByText('Confidence').parentElement).toHaveClass('hidden', 'sm:block')
+  })
+
+  it('hides the Wrapped tab until the regular season is final', async () => {
+    renderLayout({ status: 'member', role: 'member' })
+
+    await screen.findByText('Dashboard content')
+    expect(screen.queryByRole('link', { name: 'Wrapped' })).not.toBeInTheDocument()
+  })
+
+  it('shows the Wrapped tab to members once Week 18 is final', async () => {
+    mockedFetchWrappedStatus.mockResolvedValue({
+      season: 2026,
+      unlocked: true,
+      canPreview: false,
+      unlocksAfterWeek: 18,
+    })
+    renderLayout({ status: 'member', role: 'member' })
+
+    expect(await screen.findByRole('link', { name: 'Wrapped' })).toHaveAttribute('href', '/wrapped')
+  })
+
+  it('shows the Wrapped tab early to commissioners as a preview', async () => {
+    mockedFetchWrappedStatus.mockResolvedValue({
+      season: 2026,
+      unlocked: false,
+      canPreview: true,
+      unlocksAfterWeek: 18,
+    })
+    renderLayout({ status: 'member', role: 'owner' })
+
+    expect(await screen.findByRole('link', { name: 'Wrapped' })).toBeInTheDocument()
   })
 })
