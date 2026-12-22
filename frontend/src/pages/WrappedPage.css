@@ -1,5 +1,5 @@
 /*
-  Season wrapped, Stadium night: one stadium scoreboard on every page. Colors, faces and
+  Season wrapped, Stadium night 3: one stadium scoreboard on every page. Colors, faces and
   timings follow the design-lab handoff (wrapped-motion-spec.md and wrapped-timing.json).
 */
 .wr-stage {
@@ -264,6 +264,26 @@
 @keyframes wr-draw {
   from {
     stroke-dashoffset: 100;
+  }
+}
+
+/* Weekly margin columns grow up from the baseline, or down from it when below zero. */
+.wr-grow {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.wr-grow-down {
+  transform-origin: 50% 0;
+}
+
+.wr-live .wr-grow {
+  animation: wr-grow 420ms var(--wr-spring-fold) backwards;
+}
+
+@keyframes wr-grow {
+  from {
+    transform: scaleY(0);
   }
 }
 

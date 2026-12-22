@@ -135,67 +135,76 @@ describe('WrappedPage', () => {
     mockedFetchMyWrapped.mockResolvedValue(wrapped)
     const user = userEvent.setup()
     renderPage()
+    const next = () => user.click(screen.getByRole('button', { name: /next/i }))
 
     expect(await screen.findByText('Avery, your season, wrapped.')).toBeInTheDocument()
     expect(screen.getByText(/Commissioner preview/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /back/i })).toBeDisabled()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await next()
     expect(screen.getByText('1,126')).toBeInTheDocument()
     expect(screen.getByText('4TH')).toBeInTheDocument()
+    expect(screen.getByText('of 26 players · top 15%')).toBeInTheDocument()
     expect(screen.getByText('136-74')).toBeInTheDocument()
+    expect(screen.getByText('65% of picks right')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('Above the pool in 2 of 2 weeks')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: /Week 1: you 80, pool 60/ })).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('Points a week')).toBeInTheDocument()
-    expect(screen.getByText('71%')).toBeInTheDocument()
-    expect(screen.getByText('79%')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('One thing you did better than most.')).toBeInTheDocument()
-    expect(screen.getByText('Showed up')).toBeInTheDocument()
-    expect(screen.getByText('Tied 1st of 26')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('From 8th to 4th.')).toBeInTheDocument()
-    expect(screen.getByText('117 pts')).toBeInTheDocument()
+    await next()
+    expect(screen.getByRole('heading', { name: 'Avery climbs to fourth' })).toBeInTheDocument()
+    expect(screen.getByText('You moved up 4 spots from Week 1.')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Week 1 8th, Week 2 4th/ })).toBeInTheDocument()
+    expect(screen.getByText('+4')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('Top half in 2 of 2 weeks')).toBeInTheDocument()
+    await next()
+    expect(screen.getByRole('heading', { name: 'Weeks 1 to 2 lit it up' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('img', { name: 'Margin each week: Week 1 +500, Week 2 -5' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('+495')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await next()
     expect(screen.getByRole('heading', { name: '+8,814' })).toBeInTheDocument()
     expect(screen.getAllByText(/5th in the pool/).length).toBeGreaterThan(0)
     expect(screen.getByRole('table', { name: /margin score by quarter/i })).toHaveTextContent('Q1')
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText(/Only you, of 18, took them over SEA/)).toBeInTheDocument()
-    expect(screen.getByText("That's you")).toBeInTheDocument()
+    await next()
+    expect(screen.getByText('Showed up · tied 1st of 26')).toBeInTheDocument()
+    expect(screen.getByText('14 weeks')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('JAX paid you 20 points.')).toBeInTheDocument()
+    await next()
+    expect(screen.getByRole('heading', { name: 'Only you took ARI' })).toBeInTheDocument()
+    expect(screen.getByText("That's you")).toBeInTheDocument()
+    expect(
+      screen.getByText('17 members took SEA. You put 6 points on ARI, and they won.'),
+    ).toBeInTheDocument()
+
+    await next()
     expect(screen.getByText('Ride or die')).toBeInTheDocument()
+    expect(screen.getByText('+20 points')).toBeInTheDocument()
+    expect(screen.getByText('Lone pick, Week 8')).toBeInTheDocument()
     expect(screen.getByText('Burned you most')).toBeInTheDocument()
     expect(screen.getByText('−5 points')).toBeInTheDocument()
     expect(screen.getByText('Hardest miss')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await next()
     const table = screen.getByRole('table', { name: /for and against each team/i })
     expect(table).toHaveTextContent('SEA12-11-1+15')
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await next()
     expect(screen.getByText('Only you took ARI')).toBeInTheDocument()
     expect(screen.getByText('Nobody cashed in on JAX more')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await next()
     expect(screen.getByText('Blake Reed')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('The Metronome')).toBeInTheDocument()
+    await next()
+    expect(screen.getByRole('heading', { name: 'The Metronome' })).toBeInTheDocument()
+    expect(screen.getByText('Lone call that hit')).toBeInTheDocument()
+    expect(screen.getByText('ARI · Wk 8')).toBeInTheDocument()
+
+    await next()
+    expect(screen.getByText('The Metronome · 2026')).toBeInTheDocument()
+    expect(screen.getByText('Winning weeks')).toBeInTheDocument()
+    expect(screen.getByText('+495 margin')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /save image/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /done/i })).toHaveAttribute('href', '/')
   })
@@ -218,27 +227,39 @@ describe('WrappedPage', () => {
     })
     const user = userEvent.setup()
     renderPage()
+    const next = () => user.click(screen.getByRole('button', { name: /next/i }))
     expect(await screen.findByText('Avery, your season, wrapped.')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await next()
     expect(screen.getByText('Your best week')).toBeInTheDocument()
     expect(screen.getByText('117')).toBeInTheDocument()
     expect(screen.queryByText('20TH')).not.toBeInTheDocument()
     expect(screen.getByText('70-90')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('Your points, week by week')).toBeInTheDocument()
+    // The climb becomes points added up week by week, which never names the final place.
+    await next()
+    expect(
+      screen.getByRole('heading', { name: 'Weeks 1 to 2 were your best run' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('105 pts')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText('Points a week')).toBeInTheDocument()
+    // A season margin below zero shows points added up, with no weekly margin columns.
+    await next()
+    expect(screen.getByRole('heading', { name: 'Weeks 1 to 2 lit it up' })).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: /Margin each week/ })).not.toBeInTheDocument()
 
-    // No climb or weekly finish page: the final place and every weekly finish were low.
-    await user.click(screen.getByRole('button', { name: /next/i }))
+    await next()
     expect(screen.getByRole('heading', { name: '-300' })).toBeInTheDocument()
     expect(screen.queryAllByText(/in the pool/)).toHaveLength(0)
 
-    await user.click(screen.getByRole('button', { name: /next/i }))
-    expect(screen.getByText(/Only you, of 18, took them over SEA/)).toBeInTheDocument()
+    // No highlights, so the beat-the-pool page is skipped.
+    await next()
+    expect(screen.getByRole('heading', { name: 'Only you took ARI' })).toBeInTheDocument()
+
+    for (let step = 0; step < 6; step += 1) await next()
+    expect(screen.getByText('The Metronome · 2026')).toBeInTheDocument()
+    expect(screen.getByText('best week')).toBeInTheDocument()
+    expect(screen.queryByText(/20TH|of 26/)).not.toBeInTheDocument()
   })
 
   it('explains when the wrapped is not open yet', async () => {
@@ -263,8 +284,8 @@ describe('WrappedPage', () => {
     })
     const user = userEvent.setup()
     renderPage()
-    expect(await screen.findByText('1 of 15')).toBeInTheDocument()
-    for (let step = 0; step < 13; step += 1) {
+    expect(await screen.findByText('1 of 14')).toBeInTheDocument()
+    for (let step = 0; step < 11; step += 1) {
       await user.click(screen.getByRole('button', { name: /next/i }))
     }
     expect(screen.getByText('+$35')).toBeInTheDocument()
@@ -274,6 +295,6 @@ describe('WrappedPage', () => {
   it('has no profit slide for members who did not come out ahead', async () => {
     mockedFetchMyWrapped.mockResolvedValue(wrapped)
     renderPage()
-    expect(await screen.findByText('1 of 14')).toBeInTheDocument()
+    expect(await screen.findByText('1 of 13')).toBeInTheDocument()
   })
 })

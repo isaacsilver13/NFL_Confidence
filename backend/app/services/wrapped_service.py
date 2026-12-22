@@ -889,7 +889,9 @@ def _persona(
             title="The Metronome", reason="Above the pool average every week you played."
         )
     ranks = [week.season_rank for week in stats.weeks if week.season_rank is not None]
-    if ranks and max(ranks) - ranks[-1] >= 3:
+    # The reason names the final place, so only a finish in the top half earns this title.
+    top_half = -(-len(players) // 2)
+    if ranks and max(ranks) - ranks[-1] >= 3 and ranks[-1] <= top_half:
         return WrappedPersonaRead(
             title="The Steady Climber",
             reason=f"Up from {max(ranks)} to {ranks[-1]} in the standings.",

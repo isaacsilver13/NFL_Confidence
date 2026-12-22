@@ -414,3 +414,28 @@ def test_profit_shows_only_for_members_who_came_out_ahead(db_session: Session, p
     ann_wrapped = wrapped_service.get_member_wrapped(db_session, league=league, member=ann)
     # Ann tied two others for 2nd each week and split $20 three ways: a net loss, so no profit.
     assert ann_wrapped.profit is None
+
+
+def test_climber_title_needs_a_top_half_finish() -> None:
+    from types import SimpleNamespace
+
+    def member(ranks: list[int]) -> wrapped_service._MemberStats:
+        stats = wrapped_service._MemberStats(user_id=uuid.uuid4(), name="Member")
+        stats.weeks = [SimpleNamespace(season_rank=rank, points=50) for rank in ranks]
+        return stats
+
+    players = [member([5, 5, 5, 5]) for _ in range(9)]
+    low = member([9, 8, 7, 6])
+    high = member([7, 6, 5, 4])
+
+    def title(stats: wrapped_service._MemberStats) -> str:
+        return wrapped_service._persona(
+            stats,
+            season_rank=stats.weeks[-1].season_rank,
+            players=[*players, stats],
+            pool_big_swing_rate=0.5,
+            last_week=4,
+        ).title
+
+    assert title(high) == "The Steady Climber"
+    assert title(low) == "The Grinder"

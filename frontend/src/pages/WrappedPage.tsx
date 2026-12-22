@@ -7,7 +7,8 @@ import { fetchMyWrapped } from '@/api/wrapped'
 import type { Wrapped, WrappedTeam, WrappedWeek } from '@/types/wrapped'
 import './WrappedPage.css'
 
-// Stadium night: one stadium scoreboard on every page. Tokens follow the design-lab handoff.
+// Stadium night 3: one stadium scoreboard on every page. Tokens, pages and timings follow the
+// design-lab handoff (wrapped-motion-spec.md and wrapped-timing.json).
 const PAGE = '#0C0E0D'
 const AMBER = '#FFC566'
 const TEXT = '#F2EEE3'
@@ -85,13 +86,6 @@ function dollars(cents: number): string {
   })}`
 }
 
-// "Week 3", "Weeks 3–4" or "Weeks 3, 7".
-function weeksText(weeks: number[]): string {
-  if (weeks.length === 1) return `Week ${weeks[0]}`
-  const consecutive = weeks.every((week, index) => index === 0 || week === weeks[index - 1] + 1)
-  return consecutive ? `Weeks ${weeks[0]}–${weeks[weeks.length - 1]}` : `Weeks ${weeks.join(', ')}`
-}
-
 // Reads the number at the start of a stat such as "14 weeks" or "+14".
 function leadingNumber(text: string): number | null {
   const match = text.replace(/,/g, '').match(/-?\d+(\.\d+)?/)
@@ -108,76 +102,98 @@ function goodStanding(data: Wrapped): boolean {
   return inTopHalf(data.seasonRank, data.memberCount)
 }
 
-function mostlyAbovePool(data: Wrapped): boolean {
-  return data.weeksPlayed > 0 && data.weeksAbovePoolAverage * 2 >= data.weeksPlayed
-}
-
 function finishedWeeks(data: Wrapped): WrappedWeek[] {
   return data.weeks.filter((week) => week.weeklyRank !== null && week.fieldSize > 0)
 }
 
-function anyTopHalfWeek(data: Wrapped): boolean {
-  return finishedWeeks(data).some((week) => inTopHalf(week.weeklyRank, week.fieldSize))
+const ORDINAL_WORDS = [
+  '',
+  'first',
+  'second',
+  'third',
+  'fourth',
+  'fifth',
+  'sixth',
+  'seventh',
+  'eighth',
+  'ninth',
+  'tenth',
+  'eleventh',
+  'twelfth',
+  'thirteenth',
+]
+
+function ordinalWord(value: number): string {
+  return ORDINAL_WORDS[value] ?? ordinal(value)
 }
 
-function poolMarginTotal(data: Wrapped): number {
-  return data.weeks.reduce((sum, week) => sum + week.poolAverageMarginScore, 0)
+function topPercent(rank: number, field: number): number {
+  return Math.max(1, Math.round((rank / Math.max(field, 1)) * 100))
 }
 
-interface DuelStat {
-  key: string
-  you: string
-  pool: string
-  label: string
-  youValue: number
-  poolValue: number
+// The member's best weekly finish against that week's field, more points breaking a tie.
+function bestFinish(data: Wrapped): WrappedWeek | null {
+  const finished = finishedWeeks(data)
+  if (!finished.length) return null
+  return finished.reduce((best, week) => {
+    const share = (week.weeklyRank ?? 0) / week.fieldSize
+    const bestShare = (best.weeklyRank ?? 0) / best.fieldSize
+    return share < bestShare || (share === bestShare && week.points > best.points) ? week : best
+  })
 }
 
-// Head-to-head stats against the average member.
-function headToHead(data: Wrapped): DuelStat[] {
-  const marginPerWeek = data.weeksPlayed ? data.marginScoreTotal / data.weeksPlayed : 0
-  const poolMarginPerWeek = data.weeks.length ? poolMarginTotal(data) / data.weeks.length : 0
-  const bigSwingRate = percent(data.bigSwingHits, data.bigSwingPicks)
-  const poolBigSwingRate = Math.round(data.poolBigSwingHitRate * 100)
-  const stats: DuelStat[] = [
-    {
-      key: 'points',
-      you: String(Math.round(data.averagePoints)),
-      pool: String(Math.round(data.poolAveragePoints)),
-      label: 'Points a week',
-      youValue: data.averagePoints,
-      poolValue: data.poolAveragePoints,
-    },
-    {
-      key: 'big-swings',
-      you: `${bigSwingRate}%`,
-      pool: `${poolBigSwingRate}%`,
-      label: `Top 3 confidence picks that hit · ${data.bigSwingHits} of ${data.bigSwingPicks}`,
-      youValue: bigSwingRate,
-      poolValue: poolBigSwingRate,
-    },
-    {
-      key: 'margin',
-      you: signed(marginPerWeek),
-      pool: signed(poolMarginPerWeek),
-      label: 'Margin score a week',
-      youValue: marginPerWeek,
-      poolValue: poolMarginPerWeek,
-    },
-  ]
-  return stats
+function runningTotal(values: number[]): number[] {
+  let sum = 0
+  return values.map((value) => (sum += value))
 }
 
-function bestFade(data: Wrapped): WrappedTeam | null {
-  const fades = data.teams
-    .filter((team) => team.winsAgainst > team.lossesAgainst)
-    .sort(
-      (a, b) =>
-        b.winsAgainst - a.winsAgainst ||
-        a.lossesAgainst - b.lossesAgainst ||
-        a.team.localeCompare(b.team),
-    )
-  return fades[0] ?? null
+interface Run {
+  first: number
+  last: number
+  total: number
+}
+
+// The best stretch of consecutive weeks (by index into weeks), up to the given length.
+function bestRun(weeks: WrappedWeek[], value: (week: WrappedWeek) => number, length: number): Run {
+  const size = Math.min(length, weeks.length)
+  let best: Run = { first: 0, last: Math.max(size - 1, 0), total: -Infinity }
+  for (let first = 0; first + size <= weeks.length; first++) {
+    const total = weeks.slice(first, first + size).reduce((sum, week) => sum + value(week), 0)
+    if (total > best.total) best = { first, last: first + size - 1, total }
+  }
+  return { ...best, total: Number.isFinite(best.total) ? best.total : 0 }
+}
+
+function runWeeks(weeks: WrappedWeek[], run: Run): string {
+  const first = weeks[run.first]?.weekNumber ?? 0
+  const last = weeks[run.last]?.weekNumber ?? 0
+  return first === last ? `Week ${first}` : `Weeks ${first} to ${last}`
+}
+
+function runWeeksShort(weeks: WrappedWeek[], run: Run): string {
+  const first = weeks[run.first]?.weekNumber ?? 0
+  const last = weeks[run.last]?.weekNumber ?? 0
+  return first === last ? `Wk ${first}` : `Wk ${first}–${last}`
+}
+
+const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five']
+
+function weeksCount(count: number): string {
+  return `${COUNT_WORDS[count] ?? count} ${count === 1 ? 'week' : 'weeks'}`
+}
+
+function compactNumber(value: number): string {
+  if (Math.abs(value) < 1000) return String(Math.round(value))
+  const thousands = value / 1000
+  return `${Number.isInteger(thousands) ? thousands : thousands.toFixed(1)}K`
+}
+
+// A round step for chart gridlines, about a third of the highest value.
+function niceStep(high: number): number {
+  const raw = Math.max(high / 3, 1)
+  const magnitude = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].find((factor) => factor * magnitude >= raw) ?? 10
+  return step * magnitude
 }
 
 interface TeamLine {
@@ -187,6 +203,8 @@ interface TeamLine {
   accent?: boolean
 }
 
+// The teams page panels, in the design's order: ride or die, paid you most, boldest call,
+// burned you most and hardest miss.
 function teamLines(data: Wrapped): TeamLine[] {
   const lines: TeamLine[] = []
   const favorite = data.mostPickedTeam
@@ -205,6 +223,17 @@ function teamLines(data: Wrapped): TeamLine[] {
       accent: true,
     })
   }
+  const bold = data.lonelyHits[0]
+  if (bold) {
+    lines.push({
+      team: bold.team,
+      role: 'Boldest call',
+      stat:
+        bold.pickers === 1
+          ? `Lone pick, Week ${bold.weekNumber}`
+          : `${bold.pickers} of ${bold.gamePickers}, Week ${bold.weekNumber}`,
+    })
+  }
   if (data.worstTeam && data.worstTeam.pointsLost > 0) {
     lines.push({
       team: data.worstTeam.team,
@@ -218,14 +247,6 @@ function teamLines(data: Wrapped): TeamLine[] {
       team: miss.team,
       role: 'Hardest miss',
       stat: `${miss.confidence} points, Week ${miss.weekNumber}`,
-    })
-  }
-  const fade = bestFade(data)
-  if (fade) {
-    lines.push({
-      team: fade.team,
-      role: 'Best team to pick against',
-      stat: `${record(fade.winsAgainst, fade.lossesAgainst)} against them`,
     })
   }
   return lines
@@ -303,40 +324,6 @@ function VersusBars({ you, pool }: { you: number; pool: number }) {
   )
 }
 
-function Duel({
-  you,
-  pool,
-  label,
-  youValue,
-  poolValue,
-  delay,
-}: {
-  you: string
-  pool: string
-  label: string
-  youValue: number | null
-  poolValue: number | null
-  delay?: number
-}) {
-  return (
-    <div
-      className="wr-panel wr-cuton px-3.5 py-3"
-      style={delay === undefined ? undefined : { animationDelay: `${delay}ms` }}
-    >
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="wr-led text-5xl leading-none">{you}</span>
-        <span className="text-2xl font-semibold" style={{ color: POOL_NUMBER }}>
-          {pool}
-        </span>
-      </div>
-      <p className="mt-1 font-semibold">{label}</p>
-      {youValue !== null && poolValue !== null ? (
-        <VersusBars you={youValue} pool={poolValue} />
-      ) : null}
-    </div>
-  )
-}
-
 const CHART_LEFT = 40
 const CHART_WIDTH = 284
 
@@ -358,57 +345,279 @@ function WeekAxis({ weeks, y }: { weeks: WrappedWeek[]; y: number }) {
   )
 }
 
-// Weekly bars for the member with a bronze tick for the pool's average that week.
-function WeekBars({
+// A season total added up week by week, with the best run of weeks banded in amber.
+function SeasonLine({
   weeks,
-  value,
-  pool,
+  values,
+  run,
   label,
+  start,
+  compact = false,
 }: {
   weeks: WrappedWeek[]
-  value: (week: WrappedWeek) => number
-  pool: (week: WrappedWeek) => number
+  values: number[]
+  run?: Run
   label: string
+  start: number
+  compact?: boolean
 }) {
-  const values = weeks.map(value)
-  const pools = weeks.map(pool)
-  const high = Math.max(1, ...values, ...pools)
-  const low = Math.min(0, ...values, ...pools)
-  const y = (amount: number) => 14 + ((high - amount) / (high - low)) * 140
-  const slot = CHART_WIDTH / Math.max(weeks.length, 1)
+  if (weeks.length < 2) return null
+  const height = compact ? 86 : 170
+  const bottom = height - (compact ? 14 : 28)
+  const high = Math.max(...values, 1)
+  const low = Math.min(0, ...values)
+  const step = niceStep(high - low)
+  const top = Math.max(step * Math.ceil(high / step), high)
+  const y = (value: number) => 14 + ((top - value) / (top - low)) * (bottom - 14)
+  const lines = compact
+    ? []
+    : Array.from({ length: Math.floor(top / step) }, (_, index) => (index + 1) * step)
+  const points = values
+    .map((value, index) => `${chartX(index, weeks.length).toFixed(1)},${y(value).toFixed(1)}`)
+    .join(' ')
+  const slot = CHART_WIDTH / Math.max(weeks.length - 1, 1)
+  const bandLeft = run ? Math.max(34, chartX(run.first, weeks.length) - slot / 2) : 0
+  const bandRight = run ? Math.min(330, chartX(run.last, weeks.length) + slot / 2) : 0
+  const endX = chartX(weeks.length - 1, weeks.length)
   return (
-    <svg viewBox="0 0 330 180" width="100%" height="180" role="img" aria-label={label}>
-      <text x="0" y="20" fontSize="12" fill={LABEL}>
-        {Math.round(high).toLocaleString()}
-      </text>
-      <text x="0" y={y(0) + 4} fontSize="12" fill={LABEL}>
-        0
-      </text>
-      <line x1={CHART_LEFT - 4} x2="330" y1={y(0)} y2={y(0)} stroke={RULE} />
+    <svg viewBox={`0 0 330 ${height}`} width="100%" height={height} role="img" aria-label={label}>
+      {run ? (
+        <rect
+          x={bandLeft}
+          y="8"
+          width={bandRight - bandLeft}
+          height={bottom - 8}
+          fill={AMBER}
+          opacity=".1"
+        />
+      ) : null}
+      {lines.map((value) => (
+        <g key={value}>
+          <text x="0" y={y(value) + 4} fontSize="13" fill={LABEL}>
+            {compactNumber(value)}
+          </text>
+          <line x1="34" x2="330" y1={y(value)} y2={y(value)} stroke={RULE} />
+        </g>
+      ))}
+      <polyline
+        className="wr-draw"
+        pathLength={100}
+        strokeDasharray="100"
+        points={points}
+        fill="none"
+        stroke={TEXT}
+        strokeWidth="3"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        style={{ animationDelay: `${start}ms` }}
+      />
+      <circle
+        className="wr-cuton"
+        cx={endX}
+        cy={y(values[values.length - 1])}
+        r="6"
+        fill={AMBER}
+        style={{ animationDelay: `${start + 600}ms` }}
+      />
+      {compact ? null : (
+        <>
+          <WeekAxis weeks={weeks} y={height - 6} />
+          {run && run.last > run.first ? (
+            <text
+              x={(bandLeft + bandRight) / 2}
+              y={height - 6}
+              fontSize="12"
+              fontWeight="600"
+              fill={AMBER}
+              textAnchor="middle"
+            >
+              {runWeeksShort(weeks, run)}
+            </text>
+          ) : null}
+        </>
+      )}
+    </svg>
+  )
+}
+
+// Place in the standings by week, 1st at the top, with the final place marked in amber.
+function RankChart({ weeks, compact = false }: { weeks: WrappedWeek[]; compact?: boolean }) {
+  const ranked = weeks.filter((week) => week.seasonRank !== null)
+  if (ranked.length < 2) return null
+  const ranks = ranked.map((week) => week.seasonRank ?? 0)
+  const best = Math.min(...ranks)
+  const worst = Math.max(...ranks)
+  const final = ranks[ranks.length - 1]
+  const height = compact ? 86 : 180
+  const bottom = compact ? 52 : 146
+  const span = Math.max(worst - best, 1)
+  const y = (rank: number) => 14 + ((rank - best) / span) * (bottom - 14)
+  const middle = Math.round((best + worst) / 2)
+  const labels = compact
+    ? [...new Set([best, worst])]
+    : [...new Set([best, middle, worst])].filter((rank, index, all) => {
+        // Drop the middle label when it would crowd one of the others.
+        return index === 0 || index === all.length - 1 || Math.abs(y(rank) - y(all[0])) > 24
+      })
+  const lowIndex = ranks.lastIndexOf(worst)
+  let held = 0
+  for (let index = ranks.length - 1; index >= 0 && ranks[index] === final; index--) held++
+  const slot = CHART_WIDTH / Math.max(ranked.length - 1, 1)
+  const heldLeft = chartX(ranked.length - held, ranked.length) - slot / 2
+  const points = ranked
+    .map(
+      (week, index) =>
+        `${chartX(index, ranked.length).toFixed(1)},${y(week.seasonRank ?? 0).toFixed(1)}`,
+    )
+    .join(' ')
+  const lowX = chartX(lowIndex, ranked.length)
+  const start = compact ? 400 : 500
+  return (
+    <svg
+      viewBox={`0 0 330 ${height}`}
+      width="100%"
+      height={height}
+      role="img"
+      aria-label={`Place in the standings by week: ${ranked
+        .map((week, index) => `Week ${week.weekNumber} ${ordinal(ranks[index])}`)
+        .join(', ')}`}
+    >
+      {!compact && held >= 2 ? (
+        <rect
+          x={heldLeft}
+          y="8"
+          width={330 - heldLeft}
+          height={bottom - 2}
+          fill={AMBER}
+          opacity=".1"
+        />
+      ) : null}
+      {labels.map((rank) => (
+        <g key={rank}>
+          <text
+            x="0"
+            y={y(rank) + 4}
+            fontSize="13"
+            fontWeight={rank === final ? 600 : 400}
+            fill={rank === final ? BODY : LABEL}
+          >
+            {ordinal(rank)}
+          </text>
+          {rank === final ? null : (
+            <line x1="34" x2="330" y1={y(rank)} y2={y(rank)} stroke={RULE} />
+          )}
+        </g>
+      ))}
+      <line x1="34" x2="330" y1={y(final)} y2={y(final)} stroke={AMBER} strokeDasharray="3 4" />
+      <polyline
+        className="wr-draw"
+        pathLength={100}
+        strokeDasharray="100"
+        points={points}
+        fill="none"
+        stroke={TEXT}
+        strokeWidth="3"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        style={{ animationDelay: `${start}ms` }}
+      />
+      {!compact && worst > final ? (
+        <>
+          <circle cx={lowX} cy={y(worst)} r="5" fill="#121514" stroke={TEXT} strokeWidth="2.5" />
+          <text
+            x={Math.min(lowX + 10, 230)}
+            y={y(worst) + (y(worst) > bottom - 10 ? -10 : 4)}
+            fontSize="12"
+            fill={BODY}
+          >
+            Started the climb
+          </text>
+        </>
+      ) : null}
+      <circle
+        className="wr-cuton"
+        cx={chartX(ranked.length - 1, ranked.length)}
+        cy={y(final)}
+        r="6"
+        fill={AMBER}
+        style={{ animationDelay: `${start + 600}ms` }}
+      />
+      {compact ? null : (
+        <>
+          <WeekAxis weeks={ranked} y={174} />
+          {held >= 2 ? (
+            <text
+              x={(heldLeft + 330) / 2}
+              y={174}
+              fontSize="12"
+              fontWeight="600"
+              fill={AMBER}
+              textAnchor="middle"
+            >
+              Held {ordinal(final)}
+            </text>
+          ) : null}
+        </>
+      )}
+    </svg>
+  )
+}
+
+// One column per week for the weekly margin, the best run in amber; they grow in turn.
+function MarginColumns({ weeks, run }: { weeks: WrappedWeek[]; run: Run }) {
+  const values = weeks.map((week) => week.marginScore)
+  const high = Math.max(...values, 1)
+  const low = Math.min(0, ...values)
+  const y = (value: number) => 14 + ((high - value) / (high - low)) * 84
+  const slot = CHART_WIDTH / Math.max(weeks.length, 1)
+  const width = Math.min(slot * 0.75, 24)
+  const labelled = new Set([0, weeks.length - 1])
+  for (let index = run.first; index <= run.last; index++) labelled.add(index)
+  return (
+    <svg
+      viewBox="0 0 330 120"
+      width="100%"
+      height="120"
+      role="img"
+      aria-label={`Margin each week: ${weeks
+        .map((week) => `Week ${week.weekNumber} ${signed(week.marginScore)}`)
+        .join(', ')}`}
+    >
+      <line x1={CHART_LEFT - 6} x2="330" y1={y(0)} y2={y(0)} stroke={RULE} />
       {weeks.map((week, index) => {
-        const amount = values[index]
-        const left = CHART_LEFT + index * slot
+        const inRun = index >= run.first && index <= run.last
+        const x = CHART_LEFT + index * slot + (slot - width) / 2
+        const value = values[index]
         return (
           <g key={week.weekNumber}>
             <rect
-              x={left + slot * 0.18}
-              width={slot * 0.64}
-              y={y(Math.max(amount, 0))}
-              height={Math.max(2, Math.abs(y(amount) - y(0)))}
-              fill={amount < 0 ? LABEL : AMBER}
+              className={value < 0 ? 'wr-grow wr-grow-down' : 'wr-grow'}
+              x={x}
+              y={y(Math.max(value, 0))}
+              width={width}
+              height={Math.max(2, Math.abs(y(value) - y(0)))}
+              rx="1"
+              fill={inRun && value > 0 ? AMBER : '#8E948F'}
+              style={{ animationDelay: `${900 + index * 33}ms` }}
             />
-            <line
-              x1={left + slot * 0.05}
-              x2={left + slot * 0.95}
-              y1={y(pools[index])}
-              y2={y(pools[index])}
-              stroke={POOL_NUMBER}
-              strokeWidth="2.5"
-            />
+            {labelled.has(index) ? (
+              <text
+                x={x + width / 2}
+                y="116"
+                fontSize="11"
+                fontWeight={inRun ? 600 : 400}
+                fill={inRun ? AMBER : LABEL}
+                textAnchor="middle"
+              >
+                {week.weekNumber}
+              </text>
+            ) : null}
           </g>
         )
       })}
-      <WeekAxis weeks={weeks} y={176} />
+      <text x="0" y={y(0) + 4} fontSize="11" fill={LABEL}>
+        Wk
+      </text>
     </svg>
   )
 }
@@ -447,36 +656,40 @@ function KickoffSlide({ data }: SlideProps) {
 function StandingSlide({ data }: SlideProps) {
   const played = new Set(data.weeks.map((week) => week.weekNumber))
   const allWeeks = Array.from({ length: data.lastWeekNumber }, (_, index) => index + 1)
-  const best = data.bestWeek
   const showRank = goodStanding(data) && data.seasonRank !== null
-  // A member outside the top half sees their best week here instead of their final place.
-  const hero = showRank
-    ? ordinal(data.seasonRank ?? 0).toUpperCase()
-    : best
-      ? String(best.points)
-      : data.totalPoints.toLocaleString()
-  const caption = showRank
-    ? `of ${data.memberCount} players`
-    : best
-      ? `points in Week ${best.weekNumber}`
-      : 'points this season'
+  // A member outside the top half sees their best single-week finish here instead of their
+  // final place, or their best week's points when no weekly finish was in the top half.
+  const finish = bestFinish(data)
+  const finishShows = finish !== null && inTopHalf(finish.weeklyRank, finish.fieldSize)
+  const best = data.bestWeek
+  let hero = data.totalPoints.toLocaleString()
+  let caption = 'points this season'
+  if (showRank) {
+    hero = ordinal(data.seasonRank ?? 0).toUpperCase()
+    caption = `of ${data.memberCount} players · top ${topPercent(data.seasonRank ?? 0, data.memberCount)}%`
+  } else if (finish && finishShows) {
+    hero = ordinal(finish.weeklyRank ?? 0).toUpperCase()
+    caption = `of ${finish.fieldSize} in Week ${finish.weekNumber}`
+  } else if (best) {
+    hero = String(best.points)
+    caption = `points in Week ${best.weekNumber}`
+  }
+  const decided = data.correctPicks + data.incorrectPicks
+  const showedUp = data.highlights.find((highlight) => highlight.key === 'weeks_played')
   const showBulbs = data.lastWeekNumber > 0 && data.weeksPlayed * 4 >= data.lastWeekNumber * 3
   return (
     <div className="flex flex-1 flex-col gap-3">
-      <Label>{showRank ? 'Final standing' : best ? 'Your best week' : 'Your season'}</Label>
+      <Label>
+        {showRank ? 'Final standing' : best || finish ? 'Your best week' : 'Your season'}
+      </Label>
       <div className="flex flex-1 flex-col justify-center gap-3">
         <Panel className="relative overflow-hidden px-4 pt-4 pb-3">
           <p
-            className={`wr-led leading-[0.9] ${hero.length > 3 ? 'text-[6.5rem]' : 'text-[9rem]'}`}
+            className={`wr-led leading-[0.9] ${hero.length > 4 ? 'text-[5.5rem]' : hero.length > 3 ? 'text-[6.5rem]' : 'text-[9rem]'}`}
           >
             {hero}
           </p>
           <p className="wr-label mt-1.5 text-xl">{caption}</p>
-          {!showRank && best && inTopHalf(best.weeklyRank, best.fieldSize) ? (
-            <p className="mt-1" style={{ color: BODY }}>
-              {ordinal(best.weeklyRank ?? 0)} of {best.fieldSize} that week.
-            </p>
-          ) : null}
           <div className="wr-dots" aria-hidden="true" />
         </Panel>
         <div className="grid grid-cols-2 gap-1.5">
@@ -489,6 +702,11 @@ function StandingSlide({ data }: SlideProps) {
             <p className="text-3xl font-extrabold">
               {record(data.correctPicks, data.incorrectPicks)}
             </p>
+            {decided ? (
+              <p className="text-xs" style={{ color: LABEL }}>
+                {percent(data.correctPicks, decided)}% of picks right
+              </p>
+            ) : null}
           </Panel>
         </div>
         {showBulbs ? (
@@ -497,6 +715,7 @@ function StandingSlide({ data }: SlideProps) {
               <Label>Weeks played</Label>
               <Label color={AMBER}>
                 {data.weeksPlayed} of {data.lastWeekNumber}
+                {showedUp ? ` · ${showedUp.tied ? 'tied ' : ''}${ordinal(showedUp.rank)}` : ''}
               </Label>
             </div>
             <div
@@ -520,315 +739,188 @@ function StandingSlide({ data }: SlideProps) {
   )
 }
 
-function WeekByWeekSlide({ data }: SlideProps) {
-  const versusPool = mostlyAbovePool(data)
+function Tile({
+  label,
+  value,
+  note,
+  accent,
+  size = 'text-2xl',
+}: {
+  label: string
+  value: string
+  note?: string
+  accent?: boolean
+  size?: string
+}) {
   return (
-    <div className="flex flex-1 flex-col gap-3">
-      <Label>Scoreboard · week by week</Label>
-      <div className="flex flex-1 flex-col justify-center gap-3">
-        <h2 className="wr-headline text-[2.75rem] leading-[0.95]">
-          {versusPool
-            ? `Above the pool in ${data.weeksAbovePoolAverage} of ${plural(data.weeksPlayed, 'week')}`
-            : 'Your points, week by week'}
-        </h2>
-        <p style={{ color: BODY }}>Your points each week, against the pool's average that week.</p>
-        <Panel className="px-2.5 pt-3 pb-2">
-          <>
-            <WeekBars
-              weeks={data.weeks}
-              value={(week) => week.points}
-              pool={(week) => week.poolAveragePoints}
-              label={data.weeks
-                .map(
-                  (week) =>
-                    `Week ${week.weekNumber}: you ${week.points}, pool ${Math.round(week.poolAveragePoints)}`,
-                )
-                .join('. ')}
-            />
-            <div className="flex gap-4 px-1 text-xs" style={{ color: LABEL }} aria-hidden="true">
-              <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5" style={{ background: AMBER }} />
-                You
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-0.5 w-3" style={{ background: POOL_NUMBER }} />
-                Pool average
-              </span>
-            </div>
-          </>
-        </Panel>
-        {data.weeklyWins || data.topThreeWeeks ? (
-          <div className="grid grid-cols-2 gap-1.5">
-            {data.weeklyWins ? (
-              <Panel className="p-2.5">
-                <Label>Weekly wins</Label>
-                <p className="text-2xl font-extrabold">{data.weeklyWins}</p>
-              </Panel>
-            ) : null}
-            {data.topThreeWeeks ? (
-              <Panel className="p-2.5">
-                <Label>Top 3 weeks</Label>
-                <p className="text-2xl font-extrabold">{data.topThreeWeeks}</p>
-              </Panel>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
-}
-
-function HeadToHeadSlide({ data }: SlideProps) {
-  return (
-    <div className="flex flex-1 flex-col gap-3">
-      <Label>Head to head · you and the average member</Label>
-      <div className="flex flex-1 flex-col justify-center gap-2.5">
-        <div className="wr-label flex justify-between text-sm">
-          <span>You</span>
-          <span style={{ color: LABEL }}>Pool avg</span>
-        </div>
-        {headToHead(data).map((stat, index) => (
-          <Duel
-            key={stat.key}
-            you={stat.you}
-            pool={stat.pool}
-            label={stat.label}
-            youValue={stat.youValue}
-            poolValue={stat.poolValue}
-            delay={333 + index * 100}
-          />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function BeatThePoolSlide({ data }: SlideProps) {
-  return (
-    <div className="flex flex-1 flex-col gap-3">
-      <Label>Where you beat the pool</Label>
-      <div className="flex flex-1 flex-col justify-center gap-2.5">
-        {data.highlights.length ? (
-          <>
-            <h2 className="wr-headline text-4xl leading-none">
-              {data.highlights.length === 1
-                ? 'One thing you did better than most.'
-                : `${data.highlights.length} things you did better than most.`}
-            </h2>
-            {data.highlights.map((highlight, index) => (
-              <div
-                key={highlight.key}
-                className="wr-panel wr-cuton px-3.5 py-3"
-                style={{ animationDelay: `${333 + index * 100}ms` }}
-              >
-                <div className="flex items-baseline justify-between gap-3">
-                  <p className="text-lg leading-tight font-semibold">{highlight.title}</p>
-                  <p className="wr-label shrink-0 text-sm" style={{ color: AMBER }}>
-                    {highlight.tied ? 'Tied ' : ''}
-                    {ordinal(highlight.rank)} of {highlight.fieldSize}
-                  </p>
-                </div>
-                <p className="mt-1">
-                  You <span className="wr-led text-xl">{highlight.value}</span> · Pool average{' '}
-                  <span style={{ color: POOL_NUMBER }}>{highlight.poolValue}</span>
-                </p>
-                <VersusBars
-                  you={leadingNumber(highlight.value) ?? 0}
-                  pool={leadingNumber(highlight.poolValue) ?? 0}
-                />
-                <p className="mt-1.5 text-xs" style={{ color: LABEL }}>
-                  {highlight.detail}
-                </p>
-              </div>
-            ))}
-          </>
-        ) : (
-          <h2 className="wr-headline text-4xl leading-none">
-            Next season is yours. Play more weeks and this page fills up.
-          </h2>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function RankChart({ weeks }: { weeks: WrappedWeek[] }) {
-  const ranked = weeks.filter((week) => week.seasonRank !== null)
-  if (ranked.length < 2) return null
-  const ranks = ranked.map((week) => week.seasonRank ?? 0)
-  const best = Math.min(...ranks)
-  const worst = Math.max(...ranks)
-  const span = Math.max(worst - best, 1)
-  const y = (rank: number) => 20 + ((rank - best) / span) * 116
-  const final = ranks[ranks.length - 1]
-  const lowWeeks = ranked.filter((week) => week.seasonRank === worst).map((w) => w.weekNumber)
-  const lowIndex = ranks.indexOf(worst)
-  const lowX = chartX(lowIndex, ranked.length)
-  const path = ranked
-    .map((week, index) => {
-      const x = chartX(index, ranked.length).toFixed(1)
-      return `${index ? 'L' : 'M'}${x} ${y(week.seasonRank ?? 0).toFixed(1)}`
-    })
-    .join(' ')
-  const lowLabel = `${ordinal(worst)}, ${weeksText(lowWeeks)}`
-  return (
-    <svg
-      viewBox="0 0 330 182"
-      width="100%"
-      height="182"
-      role="img"
-      aria-label={`Place in the standings by week: ${ranked
-        .map((week) => `Week ${week.weekNumber} ${ordinal(week.seasonRank ?? 0)}`)
-        .join(', ')}`}
-    >
-      {[best, worst].map((rank) => (
-        <g key={rank}>
-          <text x="0" y={y(rank) + 4} fontSize="13" fill={rank === final ? BODY : LABEL}>
-            {ordinal(rank)}
-          </text>
-          <line x1="34" x2="330" y1={y(rank)} y2={y(rank)} stroke={RULE} />
-        </g>
-      ))}
-      <line x1="34" x2="330" y1={y(final)} y2={y(final)} stroke={AMBER} strokeDasharray="3 4" />
-      <path
-        className="wr-draw"
-        pathLength={100}
-        strokeDasharray="100"
-        d={path}
-        fill="none"
-        stroke={TEXT}
-        strokeWidth="3"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-        style={{ animationDelay: '500ms' }}
-      />
-      {worst !== best ? (
-        <>
-          <circle cx={lowX} cy={y(worst)} r="5" fill="#121514" stroke={TEXT} strokeWidth="2.5" />
-          <text
-            x={Math.min(Math.max(lowX - 10, 34), 214)}
-            y={y(worst) + 24}
-            fontSize="12"
-            fill={BODY}
-          >
-            {lowLabel}
-          </text>
-        </>
+    <Panel className="p-2.5">
+      <Label>{label}</Label>
+      <p
+        className={`${size} leading-tight font-extrabold`}
+        style={{ color: accent ? AMBER : TEXT }}
+      >
+        {value}
+      </p>
+      {note ? (
+        <p className="mt-0.5 text-xs" style={{ color: LABEL }}>
+          {note}
+        </p>
       ) : null}
-      <circle cx={chartX(ranked.length - 1, ranked.length)} cy={y(final)} r="6" fill={AMBER} />
-      <WeekAxis weeks={ranked} y={178} />
-    </svg>
+    </Panel>
   )
 }
 
+// Top half: the climb in the standings. Anyone else: points added up week by week, which only
+// goes up, with the best 5-week run marked; their final place never shows.
 function ClimbSlide({ data }: SlideProps) {
-  const ranks = data.weeks.filter((week) => week.seasonRank !== null)
-  const worst = Math.max(...ranks.map((week) => week.seasonRank ?? 0), 1)
-  const last = ranks.at(-1)?.seasonRank
+  const firstName = data.memberName.split(' ')[0]
+  const ranked = data.weeks.filter((week) => week.seasonRank !== null)
+  if (goodStanding(data) && ranked.length >= 2) {
+    const ranks = ranked.map((week) => week.seasonRank ?? 0)
+    const final = ranks[ranks.length - 1]
+    const worst = Math.max(...ranks)
+    const lowWeek = ranked[ranks.lastIndexOf(worst)].weekNumber
+    const climbed = worst > final
+    let held = 0
+    for (let index = ranks.length - 1; index >= 0 && ranks[index] === final; index--) held++
+    const topFive = ranks.filter((rank) => rank <= 5).length
+    const holdText = held >= 2 ? `held ${ordinal(final)} for the last ${held} weeks` : ''
+    return (
+      <div className="flex flex-1 flex-col gap-3">
+        <Label>Message board · the climb</Label>
+        <div className="flex flex-1 flex-col justify-center gap-3">
+          <h2 className="wr-headline text-[2.875rem] leading-[0.95]">
+            {climbed
+              ? `${firstName} climbs to ${ordinalWord(final)}`
+              : `${firstName} finishes ${ordinalWord(final)}`}
+          </h2>
+          <p style={{ color: BODY }}>
+            {climbed
+              ? `You moved up ${plural(worst - final, 'spot')} from Week ${lowWeek}${holdText ? ` and ${holdText}` : ''}.`
+              : holdText
+                ? `You ${holdText}.`
+                : `${ordinal(final)} of ${data.memberCount} after Week ${data.lastWeekNumber}.`}
+          </p>
+          <Panel className="px-2.5 pt-3 pb-2">
+            <Label>Your rank in the pool, week by week</Label>
+            <RankChart weeks={data.weeks} />
+          </Panel>
+          <div className="grid grid-cols-2 gap-1.5">
+            {climbed ? (
+              <Tile
+                label="Spots gained"
+                value={`+${worst - final}`}
+                note={`from Week ${lowWeek}`}
+                accent
+              />
+            ) : (
+              <Tile label="Best place" value={ordinal(Math.min(...ranks))} accent />
+            )}
+            {topFive ? (
+              <Tile label="Weeks in the top 5" value={`${topFive} of ${ranked.length}`} />
+            ) : (
+              <Tile label="Weeks played" value={`${data.weeksPlayed}`} />
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
+  const weeks = data.weeks
+  const run = bestRun(weeks, (week) => week.points, 5)
   const best = data.bestWeek
   return (
     <div className="flex flex-1 flex-col gap-3">
-      <Label>Message board · the climb</Label>
+      <Label>Message board · your season</Label>
       <div className="flex flex-1 flex-col justify-center gap-3">
         <h2 className="wr-headline text-[2.875rem] leading-[0.95]">
-          {last && worst > last
-            ? `From ${ordinal(worst)} to ${ordinal(last)}.`
-            : last
-              ? `${ordinal(last)} after Week ${data.lastWeekNumber}.`
-              : 'Your season, week by week.'}
+          {runWeeks(weeks, run)} {run.last > run.first ? 'were' : 'was'} your best run
         </h2>
         <Panel className="px-2.5 pt-3 pb-2">
-          <RankChart weeks={data.weeks} />
+          <Label>
+            Your points, added up week by week ·{' '}
+            <span style={{ color: AMBER }}>{data.totalPoints.toLocaleString()}</span>
+          </Label>
+          <SeasonLine
+            weeks={weeks}
+            values={runningTotal(weeks.map((week) => week.points))}
+            run={run}
+            label={`Points added up by week, reaching ${data.totalPoints.toLocaleString()}`}
+            start={500}
+          />
         </Panel>
-        {best ? (
-          <div className="grid grid-cols-2 gap-1.5">
-            <Panel className="p-2.5">
-              <Label>Best week</Label>
-              <p className="text-xl font-extrabold">{best.points} pts</p>
-              <p className="text-sm" style={{ color: LABEL }}>
-                Week {best.weekNumber}
-              </p>
-            </Panel>
-            {inTopHalf(best.weeklyRank, best.fieldSize) || best.points > best.poolAveragePoints ? (
-              <Panel className="p-2.5">
-                <Label>That week</Label>
-                <p className="text-xl font-extrabold">
-                  {inTopHalf(best.weeklyRank, best.fieldSize)
-                    ? `${ordinal(best.weeklyRank ?? 0)} of ${best.fieldSize}`
-                    : `+${Math.round(best.points - best.poolAveragePoints)} on the pool`}
-                </p>
-                <p className="text-sm" style={{ color: LABEL }}>
-                  Pool averaged {Math.round(best.poolAveragePoints)}
-                </p>
-              </Panel>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="grid grid-cols-2 gap-1.5">
+          <Tile
+            label={`Best ${run.last - run.first + 1}-week run`}
+            value={`${run.total} pts`}
+            note={runWeeks(weeks, run)}
+            accent
+          />
+          {best ? (
+            <Tile label="Best week" value={`${best.points} pts`} note={`Week ${best.weekNumber}`} />
+          ) : null}
+        </div>
       </div>
     </div>
   )
 }
 
-// Each week's finish as a share of the field: the top of the chart is 1st place.
-function FinishSlide({ data }: SlideProps) {
-  const finished = data.weeks.filter((week) => week.weeklyRank !== null && week.fieldSize > 0)
-  const topHalf = finished.filter((week) => (week.weeklyRank ?? 0) <= week.fieldSize / 2).length
-  const y = (week: WrappedWeek) =>
-    16 + (((week.weeklyRank ?? 1) - 1) / Math.max(week.fieldSize - 1, 1)) * 132
+// The season margin added up week by week and each week's margin, with the best 3-week run in
+// amber. A member whose season margin ended below zero sees points added up instead.
+function SeasonInMotionSlide({ data }: SlideProps) {
+  const weeks = data.weeks
+  const byMargin = data.marginScoreTotal >= 0
+  const value = byMargin
+    ? (week: WrappedWeek) => week.marginScore
+    : (week: WrappedWeek) => week.points
+  const run = bestRun(weeks, value, 3)
+  const best = weeks.reduce((top, week) => (value(week) > value(top) ? week : top), weeks[0])
+  const total = byMargin ? data.marginScoreTotal : data.totalPoints
+  const share = total > 0 && run.total > 0 ? Math.round((run.total / total) * 100) : null
+  const span = weeksCount(run.last - run.first + 1)
   return (
     <div className="flex flex-1 flex-col gap-3">
-      <Label>Weekly finish · where you landed each week</Label>
+      <Label>Season in motion</Label>
       <div className="flex flex-1 flex-col justify-center gap-3">
-        <h2 className="wr-headline text-[2.75rem] leading-[0.95]">
-          Top half in {topHalf} of {plural(finished.length, 'week')}
+        <h2 className="wr-headline text-[2.875rem] leading-[0.95]">
+          {runWeeks(weeks, run)} lit it up
         </h2>
         <Panel className="px-2.5 pt-3 pb-2">
-          <svg
-            viewBox="0 0 330 180"
-            width="100%"
-            height="180"
-            role="img"
-            aria-label={finished
-              .map(
-                (week) =>
-                  `Week ${week.weekNumber}: ${ordinal(week.weeklyRank ?? 0)} of ${week.fieldSize}`,
-              )
-              .join(', ')}
-          >
-            <text x="0" y="20" fontSize="12" fill={LABEL}>
-              1st
-            </text>
-            <text x="0" y="86" fontSize="12" fill={LABEL}>
-              Mid
-            </text>
-            <text x="0" y="152" fontSize="12" fill={LABEL}>
-              Last
-            </text>
-            <line x1="34" x2="330" y1="82" y2="82" stroke={POOL_BAR} strokeDasharray="3 4" />
-            {finished.map((week, index) => (
-              <circle
-                key={week.weekNumber}
-                className="wr-cuton"
-                cx={chartX(index, finished.length)}
-                cy={y(week)}
-                r={(week.weeklyRank ?? 99) <= 3 ? 7 : 5}
-                fill={(week.weeklyRank ?? 99) <= 3 ? AMBER : TEXT}
-                style={{ animationDelay: `${333 + index * 33}ms` }}
-              />
-            ))}
-            <WeekAxis weeks={finished} y={176} />
-          </svg>
-          <div className="flex gap-4 px-1 text-xs" style={{ color: LABEL }} aria-hidden="true">
-            <span className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ background: AMBER }} />
-              Top 3 that week
+          <Label>
+            {byMargin ? 'Season margin' : 'Your points'}, added up week by week ·{' '}
+            <span style={{ color: AMBER }}>
+              {byMargin ? signed(total) : total.toLocaleString()}
             </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-0.5 w-3" style={{ background: POOL_BAR }} />
-              Middle of the field
-            </span>
-          </div>
+          </Label>
+          <SeasonLine
+            weeks={weeks}
+            values={
+              byMargin
+                ? weeks.map((week) => week.cumulativeMarginScore)
+                : runningTotal(weeks.map((week) => week.points))
+            }
+            run={run}
+            label={`${byMargin ? 'Season margin' : 'Points'} added up by week, ending at ${
+              byMargin ? signed(total) : total.toLocaleString()
+            }`}
+            start={300}
+          />
         </Panel>
+        {byMargin ? (
+          <Panel className="px-2.5 pt-3 pb-1">
+            <Label>Margin each week</Label>
+            <MarginColumns weeks={weeks} run={run} />
+          </Panel>
+        ) : null}
+        <p style={{ color: BODY }}>
+          <b className="wr-led">{byMargin ? signed(run.total) : `${run.total} points`}</b> in {span}
+          {share !== null && run.last > run.first ? `, ${share}% of your season` : ''}
+          {best && run.last > run.first
+            ? `, with Week ${best.weekNumber} the best of all at ${
+                byMargin ? signed(best.marginScore) : `${best.points} points`
+              }.`
+            : '.'}
+        </p>
       </div>
     </div>
   )
@@ -958,19 +1050,6 @@ function LineScoreSlide({ data }: SlideProps) {
             </tbody>
           </table>
         </Panel>
-        <Panel className="px-2.5 pt-3 pb-2">
-          <WeekBars
-            weeks={data.weeks}
-            value={(week) => week.marginScore}
-            pool={(week) => week.poolAverageMarginScore}
-            label={data.weeks
-              .map(
-                (week) =>
-                  `Week ${week.weekNumber}: you ${signed(week.marginScore)}, pool ${signed(week.poolAverageMarginScore)}`,
-              )
-              .join('. ')}
-          />
-        </Panel>
         <p className="text-sm" style={{ color: BODY }}>
           Each pick adds its final margin times your confidence when it hits, and takes the same
           away when it misses.
@@ -978,6 +1057,44 @@ function LineScoreSlide({ data }: SlideProps) {
             ? ` ${ordinal(data.marginScoreRank)} in the pool.`
             : ''}
         </p>
+      </div>
+    </div>
+  )
+}
+
+// Up to three stats where the member beat the pool's average member, strongest first.
+function BeatThePoolSlide({ data }: SlideProps) {
+  const stats = data.highlights.slice(0, 3)
+  return (
+    <div className="flex flex-1 flex-col gap-3">
+      <Label>Where you beat the pool</Label>
+      <div className="flex flex-1 flex-col justify-center gap-2.5">
+        <h2 className="sr-only">Where you beat the pool</h2>
+        <div className="wr-label flex justify-between text-sm" aria-hidden="true">
+          <span>You</span>
+          <span style={{ color: LABEL }}>Pool avg</span>
+        </div>
+        {stats.map((highlight, index) => (
+          <div
+            key={highlight.key}
+            className="wr-panel wr-cuton px-3.5 py-3"
+            style={{ animationDelay: `${333 + index * 100}ms` }}
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="wr-led text-4xl leading-none">{highlight.value}</span>
+              <span className="text-xl font-semibold" style={{ color: POOL_NUMBER }}>
+                {highlight.poolValue}
+              </span>
+            </div>
+            <p className="mt-1 font-semibold">
+              {`${highlight.title} · ${highlight.tied ? 'tied ' : ''}${ordinal(highlight.rank)} of ${highlight.fieldSize}`}
+            </p>
+            <VersusBars
+              you={leadingNumber(highlight.value) ?? 0}
+              pool={leadingNumber(highlight.poolValue) ?? 0}
+            />
+          </div>
+        ))}
       </div>
     </div>
   )
@@ -992,76 +1109,103 @@ function ReplaySlide({ data }: SlideProps) {
   const mine = Math.min(11, Math.max(tiles - 1, 0))
   const others = Array.from({ length: tiles }, (_, index) => index).filter((i) => i !== mine)
   const teammates = new Set(others.slice(0, Math.max(sameSide - 1, 0)))
+  // The telestrator arrow runs from "That's you" up to the circled tile. Across is in
+  // percent of the width, down is in pixels: rows are 34 px tall with 4 px gaps.
+  const rows = Math.ceil(tiles / 6)
+  const gridHeight = rows * 34 + (rows - 1) * 4
+  const tileX = ((mine % 6) + 0.5) * (100 / 6)
+  const tileBottom = Math.floor(mine / 6) * 38 + 34
+  const labelY = gridHeight + 40
+  const height = labelY + 12
+  const takers = top.gamePickers - top.pickers
   return (
     <div className="flex flex-1 flex-col gap-3">
-      <Label>Replay · your loneliest call</Label>
+      <Label>Replay · Week {top.weekNumber} · picks in the pool</Label>
       <div className="flex flex-1 flex-col justify-center gap-3">
-        <Label>
-          Week {top.weekNumber} · {plural(top.gamePickers, 'pick')} on this game
-        </Label>
-        <div className="grid grid-cols-6 gap-1" aria-hidden="true">
-          {Array.from({ length: tiles }, (_, index) => {
-            const onTeam = index === mine || teammates.has(index)
-            return (
-              <span
-                key={index}
-                className="wr-tile wr-still relative h-[34px] text-xs"
-                style={{ color: onTeam ? AMBER : '#BFC3BF' }}
-              >
-                {onTeam ? top.team : top.opponent}
-                {index === mine ? (
-                  <svg
-                    className="pointer-events-none absolute -inset-2 overflow-visible"
-                    viewBox="0 0 100 100"
-                    preserveAspectRatio="none"
-                  >
-                    <path
-                      className="wr-draw"
-                      pathLength={100}
-                      strokeDasharray="100"
-                      d="M50 2 A48 48 0 1 1 49.9 2"
-                      fill="none"
-                      stroke={AMBER}
-                      strokeWidth="4"
-                      vectorEffect="non-scaling-stroke"
-                      style={{ animationDelay: '200ms' }}
-                    />
-                  </svg>
-                ) : null}
-              </span>
-            )
-          })}
+        <div className="relative" style={{ height }}>
+          <div className="grid grid-cols-6 gap-1" aria-hidden="true">
+            {Array.from({ length: tiles }, (_, index) => {
+              const onTeam = index === mine || teammates.has(index)
+              return (
+                <span
+                  key={index}
+                  className="wr-tile wr-still relative h-[34px] text-xs"
+                  style={{ color: onTeam ? AMBER : '#BFC3BF' }}
+                >
+                  {onTeam ? top.team : top.opponent}
+                  {index === mine ? (
+                    <svg
+                      className="pointer-events-none absolute -inset-2 overflow-visible"
+                      viewBox="0 0 100 100"
+                      preserveAspectRatio="none"
+                    >
+                      <path
+                        className="wr-draw"
+                        pathLength={100}
+                        strokeDasharray="100"
+                        d="M50 2 A48 48 0 1 1 49.9 2"
+                        fill="none"
+                        stroke={AMBER}
+                        strokeWidth="4"
+                        vectorEffect="non-scaling-stroke"
+                        style={{ animationDelay: '200ms' }}
+                      />
+                    </svg>
+                  ) : null}
+                </span>
+              )
+            })}
+          </div>
+          <svg
+            className="pointer-events-none absolute inset-0 overflow-visible"
+            width="100%"
+            height={height}
+            viewBox={`0 0 100 ${height}`}
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <path
+              className="wr-draw"
+              pathLength={100}
+              strokeDasharray="100"
+              d={`M30 ${labelY} C${(30 + tileX) / 2} ${labelY} ${tileX} ${labelY - 10} ${tileX} ${tileBottom + 10}`}
+              fill="none"
+              stroke={AMBER}
+              strokeWidth="4"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+              style={{ animationDelay: '800ms', animationDuration: '300ms' }}
+            />
+            <path
+              className="wr-draw"
+              pathLength={100}
+              strokeDasharray="100"
+              d={`M${tileX - 2.5} ${tileBottom + 18} L${tileX} ${tileBottom + 9} L${tileX + 2.5} ${tileBottom + 18}`}
+              fill="none"
+              stroke={AMBER}
+              strokeWidth="4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              style={{ animationDelay: '1000ms', animationDuration: '150ms' }}
+            />
+          </svg>
+          <p
+            className="wr-label wr-cuton absolute left-0 text-sm"
+            style={{ color: AMBER, top: labelY - 10, animationDelay: '1100ms' }}
+          >
+            That's you
+          </p>
         </div>
-        <p className="wr-label wr-cuton text-sm" style={{ color: AMBER, animationDelay: '1100ms' }}>
-          That's you
-        </p>
-        <p className="wr-headline text-[3.4rem] leading-[0.92]">{top.team}</p>
-        <p className="text-lg font-semibold">
-          Week {top.weekNumber}.{' '}
+        <h2 className="wr-headline text-[3.4rem] leading-[0.92]">
           {top.pickers === 1
-            ? `Only you, of ${top.gamePickers}, took them over ${top.opponent}.`
-            : `${top.pickers} of ${top.gamePickers} took them over ${top.opponent}.`}{' '}
-          They won.
+            ? `Only you took ${top.team}`
+            : `${top.pickers} of ${top.gamePickers} took ${top.team}`}
+        </h2>
+        <p style={{ color: BODY }}>
+          {takers} {takers === 1 ? 'member' : 'members'} took {top.opponent}. You put{' '}
+          {plural(top.confidence, 'point')} on {top.team}, and they won.
         </p>
-        {data.lonelyHits.length > 1 ? (
-          <Panel className="flex flex-col gap-1.5 p-3">
-            <Label>{plural(data.lonelyHitCount, 'win')} against the room</Label>
-            {data.lonelyHits.map((hit) => (
-              <p
-                key={`${hit.weekNumber}-${hit.team}`}
-                className="flex justify-between border-t pt-1.5 text-sm"
-                style={{ borderColor: RULE }}
-              >
-                <span className="font-semibold">
-                  {hit.team} · Week {hit.weekNumber}
-                </span>
-                <span style={{ color: LABEL }}>
-                  {percent(hit.pickers, hit.gamePickers)}% of the pool
-                </span>
-              </p>
-            ))}
-          </Panel>
-        ) : null}
       </div>
     </div>
   )
@@ -1100,18 +1244,13 @@ function TeamPanel({
   )
 }
 
-function TeamsHeadlineSlide({ data }: SlideProps) {
+function TeamsSlide({ data }: SlideProps) {
   const lines = teamLines(data)
-  const paid = data.bestTeam && data.bestTeam.pointsEarned > 0 ? data.bestTeam : null
   return (
     <div className="flex flex-1 flex-col gap-3">
       <Label>Your teams</Label>
       <div className="flex flex-1 flex-col justify-center gap-2.5">
-        <h2 className="wr-headline text-[2.5rem] leading-none">
-          {paid
-            ? `${paid.team} paid you ${paid.pointsEarned} points.`
-            : 'The teams that went your way.'}
-        </h2>
+        <h2 className="sr-only">Your teams</h2>
         {lines.map((line, index) => (
           <TeamPanel
             key={line.role}
@@ -1255,13 +1394,13 @@ function AwardsSlide({ data }: SlideProps) {
       <Label>Pool awards</Label>
       <div className="flex flex-1 flex-col justify-center gap-2.5">
         <h2 className="wr-headline text-4xl leading-none">Who owned {data.season}</h2>
-        {data.awards.map((award, index) => {
+        {data.awards.map((award) => {
           const mine = award.memberId === data.memberId
           return (
             <div
               key={award.key}
               className="wr-panel wr-cuton p-3.5"
-              style={{ animationDelay: `${333 + index * 100}ms` }}
+              style={{ animationDelay: '333ms' }}
             >
               <Label>{award.title}</Label>
               <p className={mine ? 'wr-led text-2xl' : 'text-2xl font-extrabold'}>
@@ -1285,15 +1424,21 @@ function ProfitSlide({ data }: SlideProps) {
     <div className="flex flex-1 flex-col gap-3">
       <Label>Payout window · you came out ahead</Label>
       <div className="flex flex-1 flex-col justify-center gap-3">
-        <Panel className="relative overflow-hidden px-4 py-4">
+        <div
+          className="wr-panel wr-cuton relative overflow-hidden px-4 py-4"
+          style={{ animationDelay: '333ms' }}
+        >
           <p className="wr-led text-7xl leading-none">+{dollars(profit.netCents)}</p>
           <div className="wr-dots" aria-hidden="true" />
-        </Panel>
+        </div>
         <p className="text-lg font-semibold">
           {dollars(profit.winningsCents)} won in weekly pots, minus {dollars(profit.buyInsCents)} in
           buy-ins.
         </p>
-        <Panel className="flex flex-col gap-1.5 p-3">
+        <div
+          className="wr-panel wr-cuton flex flex-col gap-1.5 p-3"
+          style={{ animationDelay: '333ms' }}
+        >
           {profit.paidWeeks.map((week) => (
             <p
               key={`${week.weekNumber}-${week.place}`}
@@ -1306,31 +1451,13 @@ function ProfitSlide({ data }: SlideProps) {
               <span>{dollars(week.cents)}</span>
             </p>
           ))}
-        </Panel>
+        </div>
         <p className="text-xs" style={{ color: LABEL }}>
           Regular-season weekly pots only. The playoff pool isn't included.
         </p>
       </div>
     </div>
   )
-}
-
-// The share card leaves out a final place in the bottom half, like the standing page.
-function shareRows(data: Wrapped): [string, string][] {
-  const rows: [string, string][] = [['Points', data.totalPoints.toLocaleString()]]
-  if (goodStanding(data) && data.seasonRank)
-    rows.push(['Standing', `${ordinal(data.seasonRank)} of ${data.memberCount}`])
-  rows.push(['Record', record(data.correctPicks, data.incorrectPicks)])
-  rows.push(['Margin score', signed(data.marginScoreTotal)])
-  if (data.bestWeek)
-    rows.push(['Best week', `Week ${data.bestWeek.weekNumber}, ${data.bestWeek.points}`])
-  if (data.lonelyHits[0])
-    rows.push([
-      'Loneliest win',
-      `${data.lonelyHits[0].team}, ${data.lonelyHits[0].pickers} of ${data.lonelyHits[0].gamePickers}`,
-    ])
-  if (data.mostPickedTeam) rows.push(['Ride or die', data.mostPickedTeam.team])
-  return rows
 }
 
 const HEAD_FONT = '"Saira Condensed", "Arial Narrow", sans-serif'
@@ -1361,8 +1488,11 @@ function saveShareImage(data: Wrapped): boolean {
   ctx.fillStyle = BODY
   ctx.font = `400 32px ${BODY_FONT}`
   ctx.fillText(data.persona.reason, 128, 410, 824)
-  let y = 530
-  for (const [label, value] of shareRows(data)) {
+  const rows: [string, string][] = cardStats(data).map((stat) => [stat.label, stat.value])
+  if (goodStanding(data) && data.seasonRank)
+    rows.splice(1, 0, ['Standing', `${ordinal(data.seasonRank)} of ${data.memberCount}`])
+  let y = 520
+  for (const [label, value] of rows) {
     ctx.fillStyle = RULE
     ctx.fillRect(128, y - 52, 824, 2)
     ctx.fillStyle = LABEL
@@ -1373,7 +1503,7 @@ function saveShareImage(data: Wrapped): boolean {
     ctx.font = `800 40px ${LED_FONT}`
     ctx.textAlign = 'right'
     ctx.fillText(value, 952, y)
-    y += 96
+    y += 82
   }
   ctx.textAlign = 'left'
   canvas.toBlob((blob) => {
@@ -1388,45 +1518,239 @@ function saveShareImage(data: Wrapped): boolean {
   return true
 }
 
+interface Reason {
+  label: string
+  value: string
+  pool?: string
+}
+
+// Highlights that back each game ball title, strongest first.
+const TITLE_STATS: Record<string, string[]> = {
+  'The Front-Runner': ['average_points', 'margin_per_week', 'above_average_weeks'],
+  'The Contrarian': ['upsets', 'minority'],
+  'The Metronome': ['above_average_weeks', 'average_points'],
+  'The Steady Climber': ['above_average_weeks', 'average_points'],
+  'The Week Winner': ['best_week_gap', 'average_points'],
+  'The Closer': ['top_three', 'ordering'],
+  'The Grinder': ['weeks_played'],
+}
+
+// Three reasons the game ball is theirs: the highlights behind the title first, then the
+// loneliest win, then other strong points. Every member gets three when the season has them.
+function gameBallReasons(data: Wrapped): Reason[] {
+  const preferred = TITLE_STATS[data.persona.title] ?? []
+  const rank = (key: string) => {
+    const at = preferred.indexOf(key)
+    return at === -1 ? preferred.length : at
+  }
+  const highlights = [...data.highlights].sort((a, b) => rank(a.key) - rank(b.key))
+  const reasons: Reason[] = highlights.map((highlight) => ({
+    label: highlight.title,
+    value: highlight.value,
+    pool: highlight.poolValue,
+  }))
+  const lone = data.lonelyHits[0]
+  if (lone) {
+    const reason = {
+      label: lone.pickers === 1 ? 'Lone call that hit' : 'Win against the room',
+      value: `${lone.team} · Wk ${lone.weekNumber}`,
+    }
+    reasons.splice(data.persona.title === 'The Contrarian' ? 1 : reasons.length, 0, reason)
+  }
+  if (data.bestWeek)
+    reasons.push({
+      label: 'Best week',
+      value: `Wk ${data.bestWeek.weekNumber} · ${data.bestWeek.points}`,
+    })
+  if (data.mostPickedTeam)
+    reasons.push({
+      label: 'Ride or die',
+      value: `${data.mostPickedTeam.team} · ${plural(data.mostPickedTeam.pickedFor, 'pick')}`,
+    })
+  reasons.push({ label: 'Weeks played', value: String(data.weeksPlayed) })
+  return reasons.slice(0, 3)
+}
+
 function GameBallSlide({ data }: SlideProps) {
-  const [saveFailed, setSaveFailed] = useState(false)
   const words = data.persona.title.split(' ')
-  const longest = Math.max(...words.map((word) => word.length))
-  const tile = Math.min(44, Math.floor((340 - 3 * (longest - 1)) / longest))
+  const reasons = gameBallReasons(data)
+  const [lead, ...rest] = words
+  const restLongest = Math.max(1, ...rest.map((word) => word.length))
+  const tile = Math.min(44, Math.floor((340 - 3 * (restLongest - 1)) / restLongest))
   return (
     <div className="flex flex-1 flex-col gap-3">
       <Label>Postgame · the game ball goes to</Label>
-      <div className="flex flex-1 flex-col justify-center gap-2">
+      <div className="flex flex-1 flex-col justify-center gap-2.5">
         <h2 className="sr-only">{data.persona.title}</h2>
-        {words.map((word, index) => (
-          <Flaps key={`${word}-${index}`} text={word} start={300 + index * 200} maxTile={tile} />
+        <Flaps text={lead} start={300} maxTile={rest.length ? 30 : tile} />
+        {rest.map((word, index) => (
+          <Flaps key={`${word}-${index}`} text={word} start={500 + index * 200} maxTile={tile} />
         ))}
-        <p className="mt-2" style={{ color: BODY }}>
+        <p className="mt-1" style={{ color: BODY }}>
           {data.persona.reason}
         </p>
-        <div className="mt-3 grid grid-cols-3 gap-1.5 text-center">
-          <Panel className="py-2.5">
-            <Label>Points</Label>
-            <p className="text-lg font-extrabold">{data.totalPoints.toLocaleString()}</p>
-          </Panel>
-          {goodStanding(data) && data.seasonRank ? (
-            <Panel className="py-2.5">
-              <Label>Standing</Label>
-              <p className="wr-led text-lg">{ordinal(data.seasonRank).toUpperCase()}</p>
-            </Panel>
-          ) : data.bestWeek ? (
-            <Panel className="py-2.5">
-              <Label>Best week</Label>
-              <p className="wr-led text-lg">{data.bestWeek.points}</p>
-            </Panel>
-          ) : null}
-          <Panel className="py-2.5">
-            <Label>Record</Label>
-            <p className="text-lg font-extrabold">
-              {record(data.correctPicks, data.incorrectPicks)}
+        <Panel className="flex flex-col gap-3 px-3.5 py-3">
+          {reasons.map((reason, index) => {
+            const you = leadingNumber(reason.value)
+            const pool = reason.pool ? leadingNumber(reason.pool) : null
+            return (
+              <div
+                key={reason.label}
+                className={`wr-cuton ${index ? 'border-t pt-2.5' : ''}`}
+                style={{ borderColor: RULE, animationDelay: `${1100 + index * 100}ms` }}
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-semibold">{reason.label}</span>
+                  <span className="shrink-0 text-right">
+                    <b className="wr-led text-xl">{reason.value}</b>
+                    {reason.pool ? (
+                      <span className="ml-1.5 text-sm" style={{ color: POOL_NUMBER }}>
+                        pool avg {reason.pool}
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+                {index === 0 && you !== null && pool !== null ? (
+                  <VersusBars you={you} pool={pool} />
+                ) : null}
+              </div>
+            )
+          })}
+        </Panel>
+      </div>
+    </div>
+  )
+}
+
+interface CardStat {
+  label: string
+  value: string
+  note?: string
+  accent?: boolean
+}
+
+// The season card's tiles and the saved image's rows. A final place in the bottom half stays
+// off both, like the standing page.
+function cardStats(data: Wrapped): CardStat[] {
+  const weeks = data.weeks
+  const decided = data.correctPicks + data.incorrectPicks
+  const stats: CardStat[] = [
+    { label: 'Points', value: data.totalPoints.toLocaleString() },
+    {
+      label: 'Record',
+      value: record(data.correctPicks, data.incorrectPicks),
+      note: decided ? `${percent(data.correctPicks, decided)}% right` : undefined,
+    },
+    {
+      label: 'Season margin',
+      value: signed(data.marginScoreTotal),
+      note:
+        data.marginScoreRank && inTopHalf(data.marginScoreRank, data.memberCount)
+          ? `${ordinal(data.marginScoreRank)} in the pool`
+          : undefined,
+      accent: true,
+    },
+  ]
+  if (weeks.length)
+    stats.push({
+      label: 'Winning weeks',
+      value: `${weeks.filter((week) => week.marginScore > 0).length} of ${weeks.length}`,
+      note: 'margin above zero',
+    })
+  const best = data.bestWeek
+  if (best)
+    stats.push({
+      label: 'Best week',
+      value: `Wk ${best.weekNumber} · ${best.points}`,
+      note: inTopHalf(best.weeklyRank, best.fieldSize)
+        ? `${ordinal(best.weeklyRank ?? 0)} of ${best.fieldSize} that week`
+        : `pool averaged ${Math.round(best.poolAveragePoints)}`,
+    })
+  if (weeks.length >= 2) {
+    const marginRun = bestRun(weeks, (week) => week.marginScore, 3)
+    const run = marginRun.total > 0 ? marginRun : bestRun(weeks, (week) => week.points, 3)
+    stats.push({
+      label: 'Hottest run',
+      value: runWeeksShort(weeks, run),
+      note: marginRun.total > 0 ? `${signed(run.total)} margin` : `${run.total} points`,
+    })
+  }
+  if (data.mostPickedTeam)
+    stats.push({
+      label: 'Ride or die',
+      value: data.mostPickedTeam.team,
+      note: plural(data.mostPickedTeam.pickedFor, 'pick'),
+    })
+  if (data.bestTeam && data.bestTeam.pointsEarned > 0)
+    stats.push({
+      label: 'Paid you most',
+      value: data.bestTeam.team,
+      note: `+${data.bestTeam.pointsEarned} points`,
+    })
+  return stats
+}
+
+function SeasonCardSlide({ data }: SlideProps) {
+  const [saveFailed, setSaveFailed] = useState(false)
+  const showRank = goodStanding(data) && data.seasonRank !== null
+  const best = data.bestWeek
+  return (
+    <div className="flex flex-1 flex-col gap-2">
+      <Label>Your season card</Label>
+      <div className="flex flex-1 flex-col justify-center gap-2">
+        <Panel className="flex items-center justify-between gap-3 px-3.5 py-3">
+          <div className="min-w-0">
+            <p className="wr-label truncate text-xl">{data.memberName}</p>
+            <p className="text-sm" style={{ color: LABEL }}>
+              {data.persona.title} · {data.season}
             </p>
-          </Panel>
+          </div>
+          {showRank ? (
+            <div className="text-right">
+              <p className="wr-led text-4xl leading-none">
+                {ordinal(data.seasonRank ?? 0).toUpperCase()}
+              </p>
+              <p className="text-xs" style={{ color: LABEL }}>
+                of {data.memberCount}
+              </p>
+            </div>
+          ) : best ? (
+            <div className="text-right">
+              <p className="wr-led text-4xl leading-none">{best.points}</p>
+              <p className="text-xs" style={{ color: LABEL }}>
+                best week
+              </p>
+            </div>
+          ) : null}
+        </Panel>
+        <div className="grid grid-cols-2 gap-1.5">
+          {cardStats(data).map((stat) => (
+            <Tile
+              key={stat.label}
+              label={stat.label}
+              value={stat.value}
+              note={stat.note}
+              accent={stat.accent}
+              size="text-xl"
+            />
+          ))}
         </div>
+        {data.weeks.length >= 2 ? (
+          <Panel className="px-2.5 pt-2 pb-0.5">
+            <Label>{showRank ? 'Rank by week' : 'Points by week'}</Label>
+            {showRank ? (
+              <RankChart weeks={data.weeks} compact />
+            ) : (
+              <SeasonLine
+                weeks={data.weeks}
+                values={runningTotal(data.weeks.map((week) => week.points))}
+                label={`Points added up by week, reaching ${data.totalPoints.toLocaleString()}`}
+                start={400}
+                compact
+              />
+            )}
+          </Panel>
+        ) : null}
       </div>
       <button
         type="button"
@@ -1435,7 +1759,7 @@ function GameBallSlide({ data }: SlideProps) {
         style={{ background: AMBER, color: '#111111' }}
       >
         <Download className="h-5 w-5" aria-hidden="true" />
-        Save image to share
+        Save image
       </button>
       {saveFailed ? (
         <p role="alert" className="text-sm">
@@ -1456,17 +1780,25 @@ const SLIDES: {
 }[] = [
   { id: 'intro', title: 'Kickoff', Component: KickoffSlide },
   { id: 'numbers', title: 'Standing', Component: StandingSlide },
-  { id: 'weekly', title: 'Week by week', Component: WeekByWeekSlide },
-  { id: 'head-to-head', title: 'Head to head', Component: HeadToHeadSlide },
+  {
+    id: 'climb',
+    title: 'The climb',
+    Component: ClimbSlide,
+    show: (data) => data.weeks.length >= 2,
+  },
+  {
+    id: 'motion',
+    title: 'Season in motion',
+    Component: SeasonInMotionSlide,
+    show: (data) => data.weeks.length >= 2,
+  },
+  { id: 'margin', title: 'Line score', Component: LineScoreSlide },
   {
     id: 'beat-the-pool',
     title: 'Vs the pool',
     Component: BeatThePoolSlide,
     show: (data) => data.highlights.length > 0,
   },
-  { id: 'climb', title: 'The climb', Component: ClimbSlide, show: goodStanding },
-  { id: 'finish', title: 'Weekly finish', Component: FinishSlide, show: anyTopHalfWeek },
-  { id: 'margin', title: 'Line score', Component: LineScoreSlide },
   {
     id: 'bold',
     title: 'Replay',
@@ -1474,9 +1806,9 @@ const SLIDES: {
     show: (data) => data.lonelyHits.length > 0,
   },
   {
-    id: 'heartbreak',
+    id: 'your-teams',
     title: 'Your teams',
-    Component: TeamsHeadlineSlide,
+    Component: TeamsSlide,
     show: (data) => teamLines(data).length > 0,
   },
   {
@@ -1493,7 +1825,8 @@ const SLIDES: {
   },
   { id: 'awards', title: 'Awards', Component: AwardsSlide, show: (data) => data.awards.length > 0 },
   { id: 'profit', title: 'Payout', Component: ProfitSlide, show: (data) => Boolean(data.profit) },
-  { id: 'share', title: 'Game ball', Component: GameBallSlide },
+  { id: 'game-ball', title: 'Game ball', Component: GameBallSlide },
+  { id: 'card', title: 'Season card', Component: SeasonCardSlide },
 ]
 
 // Adds the scoreboard fonts once, without holding up the page; the fallbacks show until they load.
