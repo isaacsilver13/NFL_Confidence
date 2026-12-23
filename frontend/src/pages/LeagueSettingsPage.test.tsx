@@ -295,7 +295,7 @@ describe('LeagueSettingsPage', () => {
       within(ownerRow).getByRole('button', { name: /^(Paid|Unpaid) status for / }),
     ).toHaveAttribute('aria-pressed', 'true')
     const memberRow = within(table).getByRole('row', { name: /member@example.com/ })
-    expect(within(memberRow).getByText('Not submitted')).toBeInTheDocument()
+    expect(within(memberRow).getByText('Incomplete')).toBeInTheDocument()
     expect(
       within(memberRow).getByRole('button', { name: /^(Paid|Unpaid) status for / }),
     ).toHaveAttribute('aria-pressed', 'false')
@@ -312,8 +312,8 @@ describe('LeagueSettingsPage', () => {
 
     await userEvent.setup().click(await screen.findByRole('button', { name: /^Weekly status/ }))
     const table = await screen.findByRole('table', { name: /weekly status/i })
-    expect(within(table).getAllByText('Complete (autosaved)').length).toBeGreaterThan(0)
-    expect(within(table).queryByText('Not submitted')).not.toBeInTheDocument()
+    expect(within(table).getAllByText('Complete').length).toBeGreaterThan(0)
+    expect(within(table).queryByText('Incomplete')).not.toBeInTheDocument()
   })
 
   it('puts Weekly status first among the Members sections', async () => {

@@ -236,7 +236,7 @@ describe('PicksPage', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('requires Monday Night guesses before Submit picks and sends them', async () => {
+  it('needs the Monday Night guesses for a complete card and saves them with the picks', async () => {
     const user = userEvent.setup()
     mockedFetchCurrentPicksCard.mockResolvedValue({
       week,
@@ -246,25 +246,28 @@ describe('PicksPage', () => {
     })
     renderPage()
 
-    const submitButton = await screen.findByRole('button', { name: 'Submit picks' })
-    await user.click(screen.getByRole('button', { name: 'Chiefs' }))
+    await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
     await user.click(screen.getByRole('button', { name: 'Packers' }))
     await chooseConfidence(user, 'game-1', 2)
     await chooseConfidence(user, 'game-2', 1)
     await waitFor(() => expect(mockedSavePicks).toHaveBeenCalled())
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(submitButton).toBeDisabled()
+    expect(await screen.findByTestId('card-status')).toHaveTextContent(
+      'Add your Monday Night guesses to finish your card',
+    )
 
     await user.type(screen.getByLabelText('Monday Night total points'), '44')
     await user.type(screen.getByLabelText('Monday Night total offense (yards)'), '710')
-    await waitFor(() => expect(submitButton).not.toBeDisabled())
-    await user.click(submitButton)
-
-    expect(mockedSavePicks.mock.lastCall?.[0]).toMatchObject({
-      mnfGuessPoints: 44,
-      mnfGuessYards: 710,
-    })
-    expect(mockedSubmitPicks).toHaveBeenCalledWith(1, { mnfGuessPoints: 44, mnfGuessYards: 710 })
+    await waitFor(() =>
+      expect(mockedSavePicks.mock.lastCall?.[0]).toMatchObject({
+        mnfGuessPoints: 44,
+        mnfGuessYards: 710,
+      }),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('card-status')).toHaveTextContent('Card complete and saved'),
+    )
+    expect(screen.queryByRole('button', { name: /submit picks/i })).not.toBeInTheDocument()
+    expect(mockedSubmitPicks).not.toHaveBeenCalled()
   })
 
   it('offers values 1 to 13 in a playoff round and greys out those used in earlier rounds', async () => {
@@ -339,69 +342,47 @@ describe('PicksPage', () => {
     expect(screen.queryByRole('button', { name: 'Submit picks' })).not.toBeInTheDocument()
   })
 
-  it('keeps Submit picks pinned in a sticky bar so it is always reachable', async () => {
-    mockedFetchCurrentPicksCard.mockResolvedValue({
-      week,
-      games,
-      picks: [],
-      submission: { submittedAt: null },
-    })
+  it('has no Submit button and keeps the save status in a sticky bar', async () => {
+    const user = userEvent.setup()
     renderPage()
 
-    const submitButton = await screen.findByRole('button', { name: 'Submit picks' })
-    expect(submitButton.closest('[data-testid="submit-bar"]')).toHaveClass('sticky')
+    await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
+    expect(screen.queryByRole('button', { name: /submit picks/i })).not.toBeInTheDocument()
+    const savedNote = await screen.findByText('All changes saved')
+    expect(savedNote.closest('[data-testid="submit-bar"]')).toHaveClass('sticky')
   })
 
-  it('enables Submit picks once every game is picked, and submits', async () => {
+  it('shows the confidence values as a four-column grid on the card and in the chooser', async () => {
     const user = userEvent.setup()
-    mockedFetchCurrentPicksCard
-      .mockResolvedValueOnce({ week, games, picks: [], submission: { submittedAt: null } })
-      .mockResolvedValue({
-        week,
-        games,
-        picks: [],
-        submission: { submittedAt: '2026-09-21T15:00:00Z' },
-      })
     renderPage()
 
-    const submitButton = await screen.findByRole('button', { name: 'Submit picks' })
-    expect(submitButton).toBeDisabled()
-    expect(screen.getByText('Not yet submitted')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Chiefs' }))
-    await user.click(screen.getByRole('button', { name: 'Packers' }))
-    await chooseConfidence(user, 'game-1', 2)
-    await chooseConfidence(user, 'game-2', 1)
-
-    await waitFor(() => expect(submitButton).not.toBeDisabled())
-    await user.click(submitButton)
-
-    expect(mockedSubmitPicks.mock.calls[0][0]).toBe(1)
-    expect(await screen.findByRole('button', { name: 'Resubmit picks' })).toBeInTheDocument()
-    expect(await screen.findByText(/Submitted/)).toBeInTheDocument()
+    await screen.findByRole('button', { name: 'Chiefs' })
+    expect(screen.getByRole('list', { name: 'Confidence values' })).toHaveClass('grid-cols-4')
+    const card = screen.getByTestId('pick-card-game-1')
+    await user.click(within(card).getByRole('button', { expanded: false }))
+    expect(within(card).getByRole('group', { name: /^Confidence for/ })).toHaveClass('grid-cols-4')
   })
 
-  it('shows an error and stays actionable when submit fails', async () => {
+  it('marks the card complete once every game is picked, with no Submit step', async () => {
     const user = userEvent.setup()
-    mockedSubmitPicks.mockRejectedValueOnce(
-      new ApiError(422, 'VALIDATION_ERROR', 'Submit requires a pick for all 2 games.'),
+    renderPage()
+
+    expect(await screen.findByTestId('card-status')).toHaveTextContent(
+      '2 games left · picks save as you go',
     )
-    renderPage()
-
-    await screen.findByRole('button', { name: 'Bills' })
     await user.click(screen.getByRole('button', { name: 'Chiefs' }))
     await user.click(screen.getByRole('button', { name: 'Packers' }))
     await chooseConfidence(user, 'game-1', 2)
     await chooseConfidence(user, 'game-2', 1)
 
-    const submitButton = await screen.findByRole('button', { name: 'Submit picks' })
-    await waitFor(() => expect(submitButton).not.toBeDisabled())
-    await user.click(submitButton)
-
-    expect(await screen.findByText('Submit requires a pick for all 2 games.')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByTestId('card-status')).toHaveTextContent('Card complete and saved'),
+    )
+    expect(screen.getByText('Complete')).toBeInTheDocument()
+    expect(mockedSubmitPicks).not.toHaveBeenCalled()
   })
 
-  it('waits for the latest autosave before allowing a complete card to be submitted', async () => {
+  it('says the card is still saving until the latest autosave finishes', async () => {
     const user = userEvent.setup()
     let resolveSave!: (picks: NflPick[]) => void
     mockedSavePicks.mockReturnValueOnce(
@@ -414,18 +395,17 @@ describe('PicksPage', () => {
     await user.click(screen.getByRole('button', { name: 'Packers' }))
     await chooseConfidence(user, 'game-1', 2)
     await chooseConfidence(user, 'game-2', 1)
-    const submit = screen.getByRole('button', { name: 'Submit picks' })
-    expect(submit).toBeDisabled()
+    expect(screen.getByTestId('card-status')).toHaveTextContent('Card complete, saving…')
     await waitFor(() => expect(mockedSavePicks).toHaveBeenCalledTimes(1))
-    expect(submit).toBeDisabled()
-    expect(mockedSubmitPicks).not.toHaveBeenCalled()
+    expect(screen.getByText('Saving…')).toBeInTheDocument()
     resolveSave([])
-    await waitFor(() => expect(submit).toBeEnabled())
-    await user.click(submit)
-    await waitFor(() => expect(mockedSubmitPicks).toHaveBeenCalledWith(1, undefined))
+    await waitFor(() =>
+      expect(screen.getByTestId('card-status')).toHaveTextContent('Card complete and saved'),
+    )
+    expect(screen.getByText('All changes saved')).toBeInTheDocument()
   })
 
-  it('lets a failed autosave be retried before submitting the latest card', async () => {
+  it('lets a failed autosave be retried', async () => {
     const user = userEvent.setup()
     mockedSavePicks.mockRejectedValueOnce(new Error('network down')).mockResolvedValue([])
     renderPage()
@@ -433,11 +413,10 @@ describe('PicksPage', () => {
     await user.click(screen.getByRole('button', { name: 'Packers' }))
     await chooseConfidence(user, 'game-1', 2)
     await chooseConfidence(user, 'game-2', 1)
-    const submit = screen.getByRole('button', { name: 'Submit picks' })
     await screen.findByText("Could not save this week's picks.")
-    expect(submit).toBeDisabled()
+    expect(screen.queryByText('All changes saved')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Retry save' }))
-    await waitFor(() => expect(submit).toBeEnabled())
+    await waitFor(() => expect(screen.getByText('All changes saved')).toBeInTheDocument())
     expect(mockedSavePicks).toHaveBeenCalledTimes(2)
     expect(mockedSavePicks.mock.calls[1][0].picks).toHaveLength(2)
     expect(screen.queryByRole('button', { name: 'Retry save' })).not.toBeInTheDocument()

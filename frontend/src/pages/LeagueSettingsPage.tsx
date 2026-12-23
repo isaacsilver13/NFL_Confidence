@@ -144,10 +144,10 @@ function SubmissionBadge({ submission }: { submission: MemberSubmissionStatus | 
     )
   }
   if (submission?.isComplete) {
-    return <span className={`${pill} bg-accent/10 text-accent`}>Complete (autosaved)</span>
+    return <span className={`${pill} bg-accent/10 text-accent`}>Complete</span>
   }
   const saved = submission && submission.pickCount > 0 ? ` (${submission.pickCount} saved)` : ''
-  return <span className={`${pill} bg-danger/10 text-danger`}>Not submitted{saved}</span>
+  return <span className={`${pill} bg-danger/10 text-danger`}>Incomplete{saved}</span>
 }
 
 function WeeklyStatus() {
@@ -229,7 +229,7 @@ function WeeklyStatus() {
         <div>
           <h2 className="text-lg font-bold">Weekly status</h2>
           <p className="text-sm text-slate-600 dark:text-night-text">
-            See who has submitted picks and mark who has paid before voiding unpaid picks.
+            See whose picks are complete and mark who has paid before voiding unpaid picks.
           </p>
         </div>
         <label className="text-sm font-medium">
@@ -259,8 +259,8 @@ function WeeklyStatus() {
           >
             <option value="all">All</option>
             <option value="submitted">Submitted</option>
-            <option value="complete">Complete (autosaved)</option>
-            <option value="not-submitted">Not submitted</option>
+            <option value="complete">Complete</option>
+            <option value="not-submitted">Incomplete</option>
           </select>
         </label>
         <label>
@@ -537,7 +537,7 @@ export function LeagueSettingsPage() {
       <AdminSection
         id="member-weekly-status"
         title="Weekly status"
-        summary="Who has submitted picks and who has paid"
+        summary="Whose picks are complete and who has paid"
       >
         <WeeklyStatus />
       </AdminSection>
