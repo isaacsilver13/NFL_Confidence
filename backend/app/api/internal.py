@@ -40,8 +40,11 @@ def run_scheduled_tick(authorization: str | None = Header(default=None)) -> dict
             content=error("UNAUTHORIZED", "Invalid or missing tick token."),
         )
 
-    summary = tick.run_tick()
-    failed = any(job["status"] == "failed" for job in summary["jobs"])
-    # a tick that raises sends nothing, and the missing ping is the alert
-    ping(get_settings().healthchecks_ping_key, "nfl-tick", not failed)
+    ok = False
+    try:
+        summary = tick.run_tick()
+        ok = not any(job["status"] == "failed" for job in summary["jobs"])
+    finally:  # a tick that raises reports failure too
+        ping(get_settings().healthchecks_ping_key, "nfl-tick", ok)
     return success(summary)
+

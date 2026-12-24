@@ -102,7 +102,14 @@ def test_tick_reports_to_the_watchdog(client, monkeypatch) -> None:
         summary = {"jobs": [{"status": status}]}
         monkeypatch.setattr(tick, "run_tick", lambda summary=summary: summary)
         client.post("/api/v1/internal/tick", headers={"Authorization": f"Bearer {TOKEN}"})
-    assert pings == [("nfl-tick", True), ("nfl-tick", False)]
+
+    def crash():
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(tick, "run_tick", crash)
+    with pytest.raises(RuntimeError):
+        client.post("/api/v1/internal/tick", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert pings == [("nfl-tick", True), ("nfl-tick", False), ("nfl-tick", False)]
 
 
 def test_tick_only_accepts_post(client) -> None:
