@@ -47,4 +47,3 @@ def run_scheduled_tick(authorization: str | None = Header(default=None)) -> dict
     finally:  # a tick that raises reports failure too
         ping(get_settings().healthchecks_ping_key, "nfl-tick", ok)
     return success(summary)
-
