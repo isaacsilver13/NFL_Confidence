@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     # POST /api/v1/internal/tick), so the app can sleep between runs. The tick
     # endpoint stays disabled (503) until TICK_TOKEN is set.
     tick_token: str = ""
+    # healthchecks.io project ping key (production only). Empty = the tick reports nowhere.
+    healthchecks_ping_key: str = ""
     scheduler_timezone: str = "America/Chicago"
     sunday_sync_start_hour: int = 10
     sunday_sync_end_hour: int = 23  # inclusive

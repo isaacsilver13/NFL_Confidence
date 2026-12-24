@@ -7,6 +7,7 @@ from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
+from app.core.healthchecks import ping
 from app.core.responses import error, success
 from app.jobs import tick
 
@@ -39,4 +40,10 @@ def run_scheduled_tick(authorization: str | None = Header(default=None)) -> dict
             content=error("UNAUTHORIZED", "Invalid or missing tick token."),
         )
 
-    return success(tick.run_tick())
+    ok = False
+    try:
+        summary = tick.run_tick()
+        ok = not any(job["status"] == "failed" for job in summary["jobs"])
+    finally:  # a tick that raises reports failure too
+        ping(get_settings().healthchecks_ping_key, "nfl-tick", ok)
+    return success(summary)
