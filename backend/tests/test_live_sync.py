@@ -205,6 +205,11 @@ def test_an_open_app_starts_one_sync_per_slot(
     client, db_session, owner_user, league_with_owner, calls, path  # noqa: F811
 ) -> None:
     game = add_game(db_session, league_with_owner, datetime.now(timezone.utc) - timedelta(hours=1))
+    # The leaderboard answers 404 until someone has a full card for the week.
+    db_session.add(
+        Pick(user_id=owner_user.id, game_id=game.id, picked_team="GB", confidence_value=1)
+    )
+    db_session.flush()
     scoring_service.score_week(db_session, league=league_with_owner, week_id=game.week_id)
 
     for _ in range(3):
