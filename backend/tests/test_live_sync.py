@@ -17,6 +17,7 @@ from app.jobs import nfl_schedule, tick
 from app.models import NflGame, NflWeek, Pick, User, WeeklyResult
 from app.models.enums import GameStatus, WeekStatus
 from app.models.job_execution import JobExecution
+from app.services import scoring_service
 from tests.test_internal_tick import calls, executions  # noqa: F401
 
 CHICAGO = ZoneInfo("America/Chicago")
@@ -203,7 +204,8 @@ def test_tick_adds_nothing_on_a_day_without_games(
 def test_an_open_app_starts_one_sync_per_slot(
     client, db_session, owner_user, league_with_owner, calls, path  # noqa: F811
 ) -> None:
-    add_game(db_session, league_with_owner, datetime.now(timezone.utc) - timedelta(hours=1))
+    game = add_game(db_session, league_with_owner, datetime.now(timezone.utc) - timedelta(hours=1))
+    scoring_service.score_week(db_session, league=league_with_owner, week_id=game.week_id)
 
     for _ in range(3):
         assert client.get(path, headers=auth(owner_user)).status_code == 200
