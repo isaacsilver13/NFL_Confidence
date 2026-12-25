@@ -30,6 +30,12 @@ def mock_email_service():
 
 
 @pytest.fixture(autouse=True)
+def live_sync_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Requests that show scores can start a real score sync; tests turn it on when they need it."""
+    monkeypatch.setattr(get_settings(), "live_sync_minutes", 0)
+
+
+@pytest.fixture(autouse=True)
 def local_auth_settings():
     """Keep auth tests independent of credentials in a developer .env file."""
     from app.api import auth

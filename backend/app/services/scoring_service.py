@@ -183,11 +183,14 @@ def _get_or_create_season_result(
     return result
 
 
-def score_week(db: Session, *, league: League, week_id: uuid.UUID) -> int:
+def score_week(db: Session, *, league: League, week_id: uuid.UUID, close_week: bool = True) -> int:
     """Recompute one league's scores and return the number of finalized games.
 
     The calculation is a full rebuild of derived result rows, so repeated ESPN
     syncs or job retries do not double-count points or wins.
+
+    A week whose games are all over is marked complete, which is permanent: it is never synced
+    again. `close_week=False` updates points and ranks but leaves that to a later sync.
     """
 
     week = db.get(NflWeek, week_id)
@@ -254,7 +257,7 @@ def score_week(db: Session, *, league: League, week_id: uuid.UUID) -> int:
     _assign_weekly_ranks(weekly_results, mnf_distances(db, week_id=week.id, games=games))
 
     terminal_statuses = {GameStatus.FINAL, GameStatus.CANCELLED}
-    if games and all(game.game_status in terminal_statuses for game in games):
+    if close_week and games and all(game.game_status in terminal_statuses for game in games):
         week.status = WeekStatus.COMPLETE
 
     completed_results = list(

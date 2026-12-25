@@ -1,14 +1,15 @@
 """Business logic for resolving NFL weeks for the active league."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
-from app.models.enums import WeekStatus
+from app.models.enums import GameStatus, WeekStatus
 from app.models.job_execution import JobExecution
 from app.models.league import League
+from app.models.nfl_game import NflGame
 from app.models.nfl_week import NflWeek
 from app.repositories import nfl_game_repository, nfl_week_repository
 from app.services import league_service
@@ -60,8 +61,14 @@ SCORE_SYNC_JOBS = (
     "sunday_score_sync",
     "monday_thursday_score_sync",
     "overnight_score_sync",
+    "live_score_sync",
     "manual_score_sync",
 )
+
+# A game still not final this long after kickoff (postponed without a new date, or a source that
+# never reports the result) stops counting as in play; the overnight sync keeps checking it.
+_MAX_GAME_LENGTH = timedelta(hours=6)
+_NOT_IN_PLAY = (GameStatus.FINAL, GameStatus.CANCELLED, GameStatus.POSTPONED)
 
 
 def get_last_refreshed_at(db: Session) -> datetime | None:
@@ -71,6 +78,26 @@ def get_last_refreshed_at(db: Session) -> datetime | None:
             JobExecution.job_name.in_(SCORE_SYNC_JOBS), JobExecution.status == "success"
         )
     ).scalar_one()
+
+
+def has_game_in_play(db: Session, *, league: League, at: datetime) -> bool:
+    """Whether a game has kicked off and has no final result yet. Goes by kickoff times, not
+    weekdays, so it covers holidays, Saturdays and games that run past midnight."""
+    return (
+        db.execute(
+            select(NflGame.id)
+            .join(NflWeek, NflGame.week_id == NflWeek.id)
+            .where(
+                NflWeek.season == league.season,
+                NflWeek.status != WeekStatus.COMPLETE,
+                NflGame.kickoff_time <= at,
+                NflGame.kickoff_time > at - _MAX_GAME_LENGTH,
+                NflGame.game_status.not_in(_NOT_IN_PLAY),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
 
 
 def list_all_weeks(db: Session) -> list[NflWeek]:

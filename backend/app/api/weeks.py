@@ -2,12 +2,13 @@
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_active_league_member
 from app.core.responses import success
 from app.db.session import get_db
+from app.jobs import tick
 from app.models.league import League
 from app.models.league_member import LeagueMember
 from app.schemas.nfl import LastRefreshedRead, WeekRead
@@ -41,10 +42,12 @@ def get_current_week(
 
 @router.get("/last-refreshed")
 def get_last_refreshed(
+    background: BackgroundTasks,
     league_member: tuple[League, LeagueMember] = Depends(get_active_league_member),
     db: Session = Depends(get_db),
 ) -> dict:
     """Time of the last successful score sync, so the UI can show how fresh scores are."""
+    tick.queue_live_sync(db, background)
     return success(
         LastRefreshedRead(last_refreshed_at=weeks_service.get_last_refreshed_at(db)).model_dump(
             by_alias=True

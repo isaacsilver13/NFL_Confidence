@@ -355,6 +355,11 @@ reminder, weekly report, overnight sync) are due from their hour until the end o
 local day and keyed by date, so a late tick still runs them once. A `failed` slot, or
 one stuck `running` for 10+ minutes, is retried by the next tick.
 
+On a day with games the tick also runs `live_score_sync`, and between ticks an open app does, at
+most once per `LIVE_SYNC_MINUTES` (default 10). This needs no change at cron-job.org. A faster
+`tick` schedule there would also sync every 10 minutes with no app open, at the price of keeping the
+machine and Neon awake for it.
+
 Setup, per app:
 
 ```powershell

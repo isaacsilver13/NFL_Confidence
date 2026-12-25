@@ -6,6 +6,11 @@ itself wakes it. Each job slot (see `app.jobs.schedule`) is claimed by inserting
 a `job_executions` row with a unique `(job_name, slot_key)`, so a duplicate or
 late call in the same hour is a no-op and results are never double-counted. A failed or
 abandoned (stale `running`) slot can be re-claimed by a later call.
+
+While a game is being played there is one more job, `live_score_sync`, with a slot every
+`LIVE_SYNC_MINUTES`. The tick runs it when due, and so does an open app: the endpoints it polls
+call `queue_live_sync`. The machine is awake for those requests anyway, so scores stay fresh for
+whoever is looking without waking anything while nobody is.
 """
 
 import logging
@@ -14,21 +19,26 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import and_, or_
+from fastapi import BackgroundTasks
+from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.jobs.nfl_schedule import (
     lock_expired_picks,
     run_current_week_sync,
+    run_live_score_sync,
     run_next_week_import,
     send_weekly_reminders,
     send_weekly_report,
 )
-from app.jobs.schedule import ScheduleConfig, due_slots
+from app.jobs.schedule import ScheduleConfig, Slot, due_slots
 from app.jobs.usage_retention import prune_usage_events
 from app.models.job_execution import JobExecution
+from app.repositories import league_repository
+from app.services import weeks_service
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +48,9 @@ COLD_START_WINDOW_SECONDS = 120
 # A `running` row older than this belongs to a run that died (machine stopped mid-job).
 STALE_RUNNING_AFTER = timedelta(minutes=10)
 _PROCESS_STARTED = time.monotonic()
+# Start of the last live-sync slot this process looked at, so an open app's polling costs one
+# database check per slot, not one per request.
+_live_slot_checked: datetime | None = None
 
 # Resolved at call time (not import time) so tests can swap entries.
 JOB_FUNCTIONS: dict[str, Callable[[], Any]] = {
@@ -45,6 +58,7 @@ JOB_FUNCTIONS: dict[str, Callable[[], Any]] = {
     "sunday_score_sync": run_current_week_sync,
     "monday_thursday_score_sync": run_current_week_sync,
     "overnight_score_sync": run_current_week_sync,
+    "live_score_sync": run_live_score_sync,
     "prune_usage_events": prune_usage_events,
     "weekly_picks_reminder": send_weekly_reminders,
     "weekly_report": send_weekly_report,
@@ -128,6 +142,50 @@ def run_slot(job_name: str, slot_key: str) -> dict[str, Any]:
     return entry
 
 
+def _live_slot_start(now: datetime) -> datetime | None:
+    """Start of the live-sync slot `now` falls in, or None when live syncs are turned off."""
+    seconds = get_settings().live_sync_minutes * 60
+    if seconds <= 0:
+        return None
+    return datetime.fromtimestamp(now.timestamp() // seconds * seconds, tz=timezone.utc)
+
+
+def due_live_sync(db: Session, now: datetime) -> Slot | None:
+    """The live score sync due at `now`: a game is in play and no score sync of any kind,
+    manual or failed ones included, has started in this slot yet."""
+    start = _live_slot_start(now)
+    if start is None:
+        return None
+    league = league_repository.get_active(db)
+    if league is None or not weeks_service.has_game_in_play(db, league=league, at=now):
+        return None
+    already_synced = db.execute(
+        select(JobExecution.id)
+        .where(
+            JobExecution.job_name.in_(weeks_service.SCORE_SYNC_JOBS),
+            JobExecution.started_at >= start,
+        )
+        .limit(1)
+    ).first()
+    if already_synced is not None:
+        return None
+    return Slot("live_score_sync", f"live_score_sync:{start:%Y-%m-%dT%H:%MZ}")
+
+
+def queue_live_sync(db: Session, background: BackgroundTasks) -> None:
+    """Sync scores after this response if a live sync is due. Safe to call on every request:
+    the slot claim lets only one caller run it."""
+    global _live_slot_checked
+    now = datetime.now(timezone.utc)
+    start = _live_slot_start(now)
+    if start is None or start == _live_slot_checked:
+        return
+    _live_slot_checked = start
+    slot = due_live_sync(db, now)
+    if slot is not None:
+        background.add_task(run_slot, slot.job_name, slot.key)
+
+
 def run_tick(now: datetime | None = None) -> dict[str, Any]:
     """Claim and run every due slot; return a JSON-serializable summary."""
     started = time.monotonic()
@@ -143,6 +201,11 @@ def run_tick(now: datetime | None = None) -> dict[str, Any]:
     )
 
     results = [run_slot(slot.job_name, slot.key) for slot in slots]
+    # Checked last: a fixed-hour sync that just ran above already covers this slot.
+    with SessionLocal() as db:
+        live = due_live_sync(db, now)
+    if live is not None:
+        results.append(run_slot(live.job_name, live.key))
 
     summary = {
         "ran_at": now.isoformat(),
