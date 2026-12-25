@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-  type RefObject,
-} from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { AlertTriangle, Check } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
@@ -129,6 +121,18 @@ function draftSavePayload(
   return { submissions, voidedGameIds }
 }
 
+// Takes the server's value only for games whose saved pick changed, so a team without
+// points (or a conflicting pair) that was never stored isn't wiped by a refresh.
+function mergeDrafts(local: PickDrafts, previous: PickDrafts, server: PickDrafts): PickDrafts {
+  return Object.fromEntries(
+    Object.entries(server).map(([gameId, next]) => {
+      const before = previous[gameId]
+      const unchanged = before?.team === next.team && before.confidence === next.confidence
+      return [gameId, unchanged ? (local[gameId] ?? next) : next]
+    }),
+  )
+}
+
 // Sent with every autosave so the guesses count as part of a complete card.
 function mnfGuessPayload(guesses: { points: string; yards: string }) {
   if (guesses.points.trim() === '' || guesses.yards.trim() === '') return {}
@@ -140,18 +144,11 @@ function GamesForm({
   games,
   picks,
   submission,
-  chooser,
-  savedThisVisit,
-  onSaved,
 }: {
   week: NflWeek
   games: NflGame[]
   picks: NflPick[]
   submission: WeekSubmission
-  chooser: ChooserState
-  /** A save has succeeded since the page opened; survives the remount that follows a save. */
-  savedThisVisit: boolean
-  onSaved: () => void
 }) {
   const queryClient = useQueryClient()
   const [drafts, setDrafts] = useState<PickDrafts>(() => initialDrafts(games, picks))
@@ -177,7 +174,9 @@ function GamesForm({
   const saveTimerRef = useRef<number | null>(null)
   const pendingSaveRef = useRef<PendingSave | null>(null)
   const savingRef = useRef(false)
-  const { openChooserId, setOpenChooserId, focusedIdRef } = chooser
+  const serverDraftsRef = useRef(initialDrafts(games, picks))
+  const flushSaveRef = useRef(() => {})
+  const [openChooserId, setOpenChooserId] = useState<string | null>(null)
 
   useEffect(() => {
     if (locksAt === null || isLocked) return
@@ -189,18 +188,19 @@ function GamesForm({
     isLockedRef.current = isLocked
   }, [isLocked])
 
-  // A saved pick changes the form's key and remounts it, which drops focus to <body>.
+  // Pick up changes saved elsewhere, but never over edits still waiting to be saved.
   useEffect(() => {
-    const id = focusedIdRef.current
-    if (id && document.activeElement === document.body) {
-      document.getElementById(id)?.focus({ preventScroll: true })
-    }
-  }, [focusedIdRef])
+    if (!isDraftSaved) return
+    const server = initialDrafts(games, picks)
+    const merged = mergeDrafts(draftsRef.current, serverDraftsRef.current, server)
+    serverDraftsRef.current = server
+    draftsRef.current = merged
+    setDrafts(merged)
+  }, [games, picks, isDraftSaved])
 
+  // Leaving the page inside the debounce window still saves the last pick.
   useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
-    }
+    return () => flushSaveRef.current()
   }, [])
 
   // In the playoffs each value from 1 to 13 is used once across all four rounds, so the
@@ -249,8 +249,7 @@ function GamesForm({
   const isCardComplete = allGamesPicked && !hasConflicts && (!requiresGuess || hasGuesses)
   const gamesLeft = games.length - pickedCount
   const isSaving = saveMutation.isPending || (!isLocked && !isDraftSaved && !submitError)
-  const showSavedNote =
-    !isLocked && !isSaving && !hasConflicts && !submitError && (saved || savedThisVisit)
+  const showSavedNote = !isLocked && !isSaving && !hasConflicts && !submitError && saved
   const cardStatus = isCardComplete
     ? isDraftSaved
       ? 'Card complete and saved'
@@ -295,7 +294,6 @@ function GamesForm({
           setIsDraftSaved(true)
           setSaved(true)
           setSubmitError(null)
-          onSaved()
         }
       }
     } catch (error) {
@@ -327,6 +325,17 @@ function GamesForm({
       if (nextSave) void saveDraft(nextSave)
     }, delay)
   }
+
+  useEffect(() => {
+    flushSaveRef.current = () => {
+      if (saveTimerRef.current === null) return
+      window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+      const nextSave = pendingSaveRef.current
+      pendingSaveRef.current = null
+      if (nextSave) void saveDraft(nextSave)
+    }
+  })
 
   function updateDraft(gameId: string, update: Partial<PickDraft>) {
     const currentDraft = draftsRef.current[gameId]
@@ -368,9 +377,11 @@ function GamesForm({
     scheduleSave({ drafts: draftsRef.current, version: draftVersionRef.current }, 0)
   }
 
-  // One chooser open at a time; picking a team on another card closes it.
+  // One chooser open at a time. Choosing a winner opens it if the game has no points yet.
   function chooseTeam(gameId: string, team: string) {
-    if (openChooserId !== gameId) setOpenChooserId(null)
+    const needsPoints = team !== '' && !draftsRef.current[gameId]?.confidence
+    if (needsPoints) setOpenChooserId(gameId)
+    else if (openChooserId !== gameId) setOpenChooserId(null)
     updateDraft(gameId, { team })
   }
 
@@ -392,13 +403,7 @@ function GamesForm({
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      onFocus={(event) => {
-        focusedIdRef.current = event.target.id || null
-      }}
-      className="space-y-4"
-    >
+    <form onSubmit={handleSubmit} className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 pb-5 dark:border-night-line">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent">
@@ -837,15 +842,6 @@ function focusPointsButton(gameId: string) {
   document.getElementById(`points-${gameId}`)?.focus({ preventScroll: true })
 }
 
-// Lives in PicksPage so the open chooser and the focused control survive GamesForm remounting
-// after a save.
-interface ChooserState {
-  openChooserId: string | null
-  setOpenChooserId: (gameId: string | null) => void
-  /** id of the last focused control in the form */
-  focusedIdRef: RefObject<string | null>
-}
-
 function PicksScrollPane({ children }: { children: ReactNode }) {
   return (
     <div data-testid="picks-scroll-pane" className="pb-4 sm:pb-0">
@@ -866,9 +862,6 @@ function NoPicksOpenYet() {
 }
 
 export function PicksPage() {
-  const [openChooserId, setOpenChooserId] = useState<string | null>(null)
-  const [savedThisVisit, setSavedThisVisit] = useState(false)
-  const focusedIdRef = useRef<string | null>(null)
   const {
     data: picksCard,
     isPending,
@@ -914,19 +907,9 @@ export function PicksPage() {
       </div>
     )
 
-  const picksKey = picks.map((pick) => `${pick.gameId}:${pick.team}:${pick.confidence}`).join('|')
   return (
     <PicksScrollPane>
-      <GamesForm
-        key={`${week.id}:${picksKey}`}
-        week={week}
-        games={games}
-        picks={picks}
-        submission={submission}
-        chooser={{ openChooserId, setOpenChooserId, focusedIdRef }}
-        savedThisVisit={savedThisVisit}
-        onSaved={() => setSavedThisVisit(true)}
-      />
+      <GamesForm key={week.id} week={week} games={games} picks={picks} submission={submission} />
     </PicksScrollPane>
   )
 }

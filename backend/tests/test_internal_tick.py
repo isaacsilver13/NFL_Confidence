@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api import internal
 from app.core.config import get_settings
 from app.jobs import tick
 from app.models.job_execution import JobExecution
@@ -91,6 +92,24 @@ def test_tick_accepts_the_token_and_runs_due_jobs(client, monkeypatch, calls) ->
     assert isinstance(body["cold_start"], bool)
     # The pick-lock slot is due every hour regardless of the day.
     assert any(j["job"] == "lock_expired_picks" and j["status"] == "success" for j in body["jobs"])
+
+
+def test_tick_reports_to_the_watchdog(client, monkeypatch) -> None:
+    pings = []
+    monkeypatch.setattr(internal, "ping", lambda key, slug, ok: pings.append((slug, ok)))
+    monkeypatch.setattr(get_settings(), "tick_token", TOKEN)
+    for status in ("success", "failed"):
+        summary = {"jobs": [{"status": status}]}
+        monkeypatch.setattr(tick, "run_tick", lambda summary=summary: summary)
+        client.post("/api/v1/internal/tick", headers={"Authorization": f"Bearer {TOKEN}"})
+
+    def crash():
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(tick, "run_tick", crash)
+    with pytest.raises(RuntimeError):
+        client.post("/api/v1/internal/tick", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert pings == [("nfl-tick", True), ("nfl-tick", False), ("nfl-tick", False)]
 
 
 def test_tick_only_accepts_post(client) -> None:

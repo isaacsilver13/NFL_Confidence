@@ -361,6 +361,10 @@ Setup, per app:
 fly secrets set TICK_TOKEN=<long random string> --app <app>
 ```
 
+Optional watchdog, production app only: with `HEALTHCHECKS_PING_KEY` (a healthchecks.io project
+ping key) set, every tick pings the `nfl-tick` check (`/fail` if any job failed), and
+healthchecks.io emails when a tick fails or stops arriving.
+
 Without `TICK_TOKEN` the endpoint answers `503`; with a wrong one, `401`. The GitHub
 workflow `.github/workflows/scheduled-tick.yml` (`workflow_dispatch` only) ticks an
 environment by hand using the `TICK_TOKEN_*` / `APP_BASE_URL_*` repository secrets.
