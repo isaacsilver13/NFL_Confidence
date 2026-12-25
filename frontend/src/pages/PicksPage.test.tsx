@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '@/api/client'
 import { fetchLastRefreshed, savePicks, submitPicks } from '@/api/nfl'
@@ -95,7 +95,9 @@ async function chooseConfidence(
   value: number,
 ) {
   const card = screen.getByTestId(`pick-card-${gameId}`)
-  await user.click(within(card).getByRole('button', { expanded: false }))
+  // Choosing a winner may already have opened it.
+  const closed = within(card).queryByRole('button', { expanded: false })
+  if (closed) await user.click(closed)
   const chooser = within(card).getByRole('group', { name: /^Confidence for/ })
   await user.click(
     within(chooser).getByRole('button', { name: new RegExp(`^${value}( already used)?$`) }),
@@ -149,7 +151,7 @@ describe('PicksPage', () => {
     expect(secondPoints).toHaveFocus()
   })
 
-  it('keeps the open chooser and focus when a saved pick remounts the form', async () => {
+  it('keeps the open chooser and focus when a saved pick refreshes the card', async () => {
     const user = userEvent.setup()
     const savedPick = {
       id: 'pick-1',
@@ -165,16 +167,94 @@ describe('PicksPage', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
     await chooseConfidence(user, 'game-1', 2)
-    const oldFirstPoints = document.getElementById('points-game-1')
     await user.click(
       within(screen.getByTestId('pick-card-game-2')).getByRole('button', { name: 'Points' }),
     )
-    // Move focus away the way the remount does, then let the save and refetch land.
-    ;(document.activeElement as HTMLElement).blur()
-    await waitFor(() => expect(document.getElementById('points-game-1')).not.toBe(oldFirstPoints))
+    await waitFor(() => expect(mockedFetchCurrentPicksCard).toHaveBeenCalledTimes(2))
 
     expect(document.getElementById('points-game-2')).toHaveAttribute('aria-expanded', 'true')
     expect(document.getElementById('points-game-2')).toHaveFocus()
+  })
+
+  it('opens the points menu after a winner is chosen, only while the game has no points', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const card = await screen.findByTestId('pick-card-game-1')
+    const chooser = () => document.getElementById('confidence-game-1')
+
+    await user.click(within(card).getByRole('button', { name: 'Chiefs' }))
+    expect(chooser()).not.toHaveAttribute('inert')
+
+    await chooseConfidence(user, 'game-1', 2)
+    await user.click(within(card).getByRole('button', { name: 'Bills' }))
+    expect(chooser()).toHaveAttribute('inert')
+  })
+
+  it('keeps picks made while an earlier save is refreshing the card', async () => {
+    const user = userEvent.setup()
+    const card: Awaited<ReturnType<typeof fetchCurrentPicksCard>> = {
+      week,
+      games,
+      picks: [],
+      submission: { submittedAt: null },
+    }
+    let finishRefetch: () => void = () => {}
+    mockedFetchCurrentPicksCard.mockResolvedValueOnce(card).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRefetch = () =>
+            resolve({
+              ...card,
+              picks: [
+                {
+                  id: 'pick-1',
+                  gameId: 'game-1',
+                  team: 'KC',
+                  confidence: 2,
+                  submittedAt: '2026-08-24T12:00:00Z',
+                },
+              ],
+            })
+        }),
+    )
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
+    await chooseConfidence(user, 'game-1', 2)
+    await waitFor(() => expect(mockedFetchCurrentPicksCard).toHaveBeenCalledTimes(2))
+
+    await user.click(screen.getByRole('button', { name: 'Bears' }))
+    await chooseConfidence(user, 'game-2', 1)
+    await act(async () => finishRefetch())
+
+    expect(screen.getByRole('button', { name: 'Bears' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() =>
+      expect(mockedSavePicks).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          picks: [
+            { gameId: 'game-1', team: 'KC', confidence: 2 },
+            { gameId: 'game-2', team: 'CHI', confidence: 1 },
+          ],
+        }),
+        expect.anything(),
+      ),
+    )
+  })
+
+  it('saves a pick still waiting on the debounce when the page is left', async () => {
+    const user = userEvent.setup()
+    const view = renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
+    await chooseConfidence(user, 'game-1', 2)
+    view.unmount()
+
+    await waitFor(() =>
+      expect(mockedSavePicks).toHaveBeenCalledWith(
+        expect.objectContaining({ picks: [{ gameId: 'game-1', team: 'KC', confidence: 2 }] }),
+        expect.anything(),
+      ),
+    )
   })
 
   it('opens the first conflicting game from the conflict list', async () => {
