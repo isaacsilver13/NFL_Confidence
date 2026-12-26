@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { AlertTriangle, Check } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '@/api/client'
-import { savePicks, submitPicks } from '@/api/nfl'
+import { savePicks } from '@/api/nfl'
 import { fetchCurrentPicksCard } from '@/api/session'
 import { getTeamNickname } from '@/assets/teamLogos'
 import { LastRefreshed } from '@/components/nfl/LastRefreshed'
@@ -11,7 +11,7 @@ import { getTeamSelectionStyle } from '@/components/nfl/teamPalette'
 import { getPicksCardRefetchInterval } from '@/features/nfl/picksPolling'
 import { isPlayoffWeek, SUPER_BOWL_WEEK, weekLabel } from '@/features/nfl/weekLabel'
 import { gameState } from '@/api/liveScores'
-import type { MnfGuesses, NflGame, NflPick, NflWeek, PickInput, WeekSubmission } from '@/types/nfl'
+import type { NflGame, NflPick, NflWeek, PickInput, WeekSubmission } from '@/types/nfl'
 
 const AUTO_SAVE_DEBOUNCE_MS = 400
 
@@ -139,15 +139,6 @@ function mnfGuessPayload(guesses: { points: string; yards: string }) {
   return { mnfGuessPoints: Number(guesses.points), mnfGuessYards: Number(guesses.yards) }
 }
 
-function formatSubmittedAt(submittedAt: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(new Date(submittedAt))
-}
-
 function GamesForm({
   week,
   games,
@@ -164,7 +155,6 @@ function GamesForm({
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [isDraftSaved, setIsDraftSaved] = useState(true)
-  const [submitPicksError, setSubmitPicksError] = useState<string | null>(null)
   const [mnfPoints, setMnfPoints] = useState(String(submission.mnfGuessPoints ?? ''))
   const [mnfYards, setMnfYards] = useState(String(submission.mnfGuessYards ?? ''))
   const [now, setNow] = useState(() => Date.now())
@@ -251,38 +241,24 @@ function GamesForm({
   const saveMutation = useMutation({
     mutationFn: savePicks,
   })
-  const submitMutation = useMutation({
-    mutationFn: (variables: { week: number; guesses?: MnfGuesses }) =>
-      submitPicks(variables.week, variables.guesses),
-    onSuccess: async () => {
-      setSubmitPicksError(null)
-      await queryClient.invalidateQueries({ queryKey: ['picks', 'card', 'current'] })
-    },
-    onError: (error: unknown) => {
-      setSubmitPicksError(
-        error instanceof ApiError ? error.message : "Could not submit this week's picks.",
-      )
-    },
-  })
-  const isComplete = pickedCount === games.length && games.length > 0
+  // There is no Submit button: every selection saves, and a complete, conflict-free saved card
+  // (with the tie-breaker guesses when the week has one) is the member's entry for the week.
+  const allGamesPicked = pickedCount === games.length && games.length > 0
   const requiresGuess = submission.requiresMnfGuess === true
   const hasGuesses = mnfPoints.trim() !== '' && mnfYards.trim() !== ''
-  const canSubmit =
-    isComplete &&
-    !hasConflicts &&
-    !isLocked &&
-    !submitMutation.isPending &&
-    isDraftSaved &&
-    (!requiresGuess || hasGuesses)
-
-  function handleSubmitPicks() {
-    submitMutation.mutate({
-      week: week.weekNumber,
-      guesses: requiresGuess
-        ? { mnfGuessPoints: Number(mnfPoints), mnfGuessYards: Number(mnfYards) }
-        : undefined,
-    })
-  }
+  const isCardComplete = allGamesPicked && !hasConflicts && (!requiresGuess || hasGuesses)
+  const gamesLeft = games.length - pickedCount
+  const isSaving = saveMutation.isPending || (!isLocked && !isDraftSaved && !submitError)
+  const showSavedNote = !isLocked && !isSaving && !hasConflicts && !submitError && saved
+  const cardStatus = isCardComplete
+    ? isDraftSaved
+      ? 'Card complete and saved'
+      : 'Card complete, saving…'
+    : allGamesPicked && !hasConflicts
+      ? `Add your ${tiebreakGame} guesses to finish your card`
+      : hasConflicts
+        ? 'Each confidence value can be used only once'
+        : `${gamesLeft} game${gamesLeft === 1 ? '' : 's'} left · picks save as you go`
 
   async function saveDraft(pendingSave: PendingSave) {
     if (savingRef.current) {
@@ -503,19 +479,19 @@ function GamesForm({
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <p
-                role="status"
-                className={`text-sm font-semibold ${submission.submittedAt ? 'text-accent' : 'text-ink-muted dark:text-night-muted'}`}
-              >
-                {submission.submittedAt
-                  ? `Submitted ${formatSubmittedAt(submission.submittedAt)}`
-                  : 'Not yet submitted'}
-              </p>
+              {!isLocked && (
+                <p
+                  data-testid="card-status"
+                  className={`text-sm font-semibold ${isCardComplete ? 'text-accent' : 'text-ink-muted dark:text-night-muted'}`}
+                >
+                  {cardStatus}
+                </p>
+              )}
               {hasConflicts ? (
                 <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-danger/10 px-2.5 py-1 text-xs font-black uppercase tracking-[0.1em] text-danger">
                   <AlertTriangle size={14} aria-hidden="true" /> Resolve conflicts
                 </span>
-              ) : pickedCount === games.length ? (
+              ) : isCardComplete ? (
                 <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-1 text-xs font-black uppercase tracking-[0.1em] text-accent">
                   <Check size={14} aria-hidden="true" /> Complete
                 </span>
@@ -550,11 +526,11 @@ function GamesForm({
                   />
                 </label>
                 <p className="col-span-2 text-xs text-ink-muted md:col-span-1 dark:text-night-muted">
-                  Tie-breaker only. Required to submit.
+                  Tie-breaker only. Needed for a complete card.
                 </p>
               </div>
             )}
-            <div className="flex flex-wrap gap-1.5" role="list" aria-label="Confidence values">
+            <div className="grid grid-cols-4 gap-1.5" role="list" aria-label="Confidence values">
               {confidenceValues.map((value) => {
                 const usedBy = confidenceUsageByValue.get(value) ?? []
                 const isConflict = usedBy.length > 1
@@ -565,7 +541,7 @@ function GamesForm({
                       role="listitem"
                       aria-label={`Confidence ${value} used in an earlier round`}
                       title="Used in an earlier round"
-                      className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md border border-dashed border-slate-300 px-1.5 text-xs font-bold text-ink-muted line-through opacity-60 dark:border-night-line-strong dark:text-night-faint"
+                      className="inline-flex h-8 items-center justify-center rounded-md border border-dashed border-slate-300 px-1.5 text-xs font-bold text-ink-muted line-through opacity-60 dark:border-night-line-strong dark:text-night-faint"
                     >
                       {value}
                     </span>
@@ -575,7 +551,7 @@ function GamesForm({
                     key={value}
                     role="listitem"
                     aria-label={`Confidence ${value}${usedBy.length ? ' used' : ' available'}${isConflict ? ', conflict' : ''}`}
-                    className={`inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-0.5 rounded-md border px-1.5 text-xs font-bold ${isConflict ? 'border-danger bg-danger/10 text-danger' : usedBy.length ? 'border-slate-300 bg-surface-muted text-ink-muted line-through dark:border-night-line-strong dark:bg-night-page dark:text-night-faint' : 'border-accent/40 bg-accent/5 text-accent'}`}
+                    className={`inline-flex h-8 items-center justify-center gap-0.5 rounded-md border px-1.5 text-xs font-bold ${isConflict ? 'border-danger bg-danger/10 text-danger' : usedBy.length ? 'border-slate-300 bg-surface-muted text-ink-muted line-through dark:border-night-line-strong dark:bg-night-page dark:text-night-faint' : 'border-accent/40 bg-accent/5 text-accent'}`}
                   >
                     {usedBy.length > 0 && <Check size={11} aria-hidden="true" />}
                     {value}
@@ -585,24 +561,30 @@ function GamesForm({
             </div>
           </section>
 
-          {(!isLocked || saveMutation.isPending || (saved && hasConflicts) || submitError) && (
+          {(submitError || isSaving || showSavedNote || (saved && hasConflicts)) && (
             <div
               data-testid="submit-bar"
               className="sticky bottom-3 z-10 order-last flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-surface/95 p-3 shadow-lg shadow-primary/10 backdrop-blur md:static md:order-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none dark:border-night-line dark:bg-night-card/95 md:dark:bg-transparent"
             >
-              {saveMutation.isPending && (
+              {submitError ? null : isSaving ? (
                 <p
                   role="status"
                   className="text-sm font-semibold text-ink-muted dark:text-night-muted"
                 >
                   Saving…
                 </p>
-              )}
-              {saved && hasConflicts && (
+              ) : saved && hasConflicts ? (
                 <p role="status" className="text-sm font-semibold text-accent">
                   Picks saved, but conflicts must be resolved before this week is complete.
                 </p>
-              )}
+              ) : showSavedNote ? (
+                <p
+                  role="status"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-accent"
+                >
+                  <Check size={14} aria-hidden="true" /> All changes saved
+                </p>
+              ) : null}
               {submitError && (
                 <>
                   <p role="alert" className="text-sm text-danger">
@@ -624,20 +606,6 @@ function GamesForm({
                     </button>
                   )}
                 </>
-              )}
-              {!isLocked && (
-                <button
-                  type="button"
-                  onClick={handleSubmitPicks}
-                  disabled={!canSubmit}
-                  className="ml-auto min-h-11 rounded-xl bg-primary px-4 text-sm font-black text-white transition-colors disabled:cursor-not-allowed disabled:opacity-40 md:ml-0 md:w-full dark:bg-night-accent dark:text-white"
-                >
-                  {submitMutation.isPending
-                    ? 'Submitting…'
-                    : submission.submittedAt
-                      ? 'Resubmit picks'
-                      : 'Submit picks'}
-                </button>
               )}
             </div>
           )}
@@ -795,7 +763,7 @@ function GamesForm({
                         <div
                           role="group"
                           aria-label={`Confidence for ${matchup}`}
-                          className="grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-1.5 p-0.5 pt-2"
+                          className="grid max-w-sm grid-cols-4 gap-1.5 p-0.5 pt-2"
                         >
                           {confidenceValues.map((value) => {
                             const isSelected = selectedConfidence === value
@@ -837,12 +805,6 @@ function GamesForm({
           })}
         </div>
       </div>
-
-      {submitPicksError && (
-        <p role="alert" className="text-sm text-danger">
-          {submitPicksError}
-        </p>
-      )}
     </form>
   )
 }
@@ -924,7 +886,7 @@ export function PicksPage() {
   if (error)
     return (
       <p className="animate-fade-in text-danger">
-        {error instanceof ApiError ? error.message : 'Could not load this week&apos;s games.'}
+        {error instanceof ApiError ? error.message : "Could not load this week's games."}
       </p>
     )
 
