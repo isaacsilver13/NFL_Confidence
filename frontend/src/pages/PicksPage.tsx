@@ -121,16 +121,45 @@ function draftSavePayload(
   return { submissions, voidedGameIds }
 }
 
-// Takes the server's value only for games whose saved pick changed, so a team without
-// points (or a conflicting pair) that was never stored isn't wiped by a refresh.
-function mergeDrafts(local: PickDrafts, previous: PickDrafts, server: PickDrafts): PickDrafts {
+// What the server can hold for each game without anyone else having changed it: the value it
+// last returned, then every value this page has saved since, oldest first.
+type ExpectedDrafts = Record<string, PickDraft[]>
+
+function expectServerDrafts(server: PickDrafts): ExpectedDrafts {
+  return Object.fromEntries(Object.entries(server).map(([gameId, draft]) => [gameId, [draft]]))
+}
+
+// Games that were voided, not submitted, come back from the server with no pick.
+function expectSavedDrafts(expected: ExpectedDrafts, submissions: PickInput[]): ExpectedDrafts {
+  const submittedByGame = new Map(submissions.map((pick) => [pick.gameId, pick]))
   return Object.fromEntries(
-    Object.entries(server).map(([gameId, next]) => {
-      const before = previous[gameId]
-      const unchanged = before?.team === next.team && before.confidence === next.confidence
-      return [gameId, unchanged ? (local[gameId] ?? next) : next]
+    Object.entries(expected).map(([gameId, values]) => {
+      const pick = submittedByGame.get(gameId)
+      const stored = { team: pick?.team ?? '', confidence: pick ? String(pick.confidence) : '' }
+      return [gameId, [...values, stored]]
     }),
   )
+}
+
+// Takes the server's value only for games changed somewhere else, so a team without points
+// or a conflicting pair, which this page saves as no pick, isn't wiped by its own refresh.
+function mergeDrafts(
+  local: PickDrafts,
+  expected: ExpectedDrafts,
+  server: PickDrafts,
+): { drafts: PickDrafts; expected: ExpectedDrafts } {
+  const drafts: PickDrafts = {}
+  const stillExpected: ExpectedDrafts = {}
+  for (const [gameId, next] of Object.entries(server)) {
+    const values = expected[gameId] ?? []
+    const seenAt = values.findLastIndex(
+      (value) => value.team === next.team && value.confidence === next.confidence,
+    )
+    drafts[gameId] = seenAt === -1 ? next : (local[gameId] ?? next)
+    // Keep the later saves: a refresh can still be showing the card from before them.
+    stillExpected[gameId] = seenAt === -1 ? [next] : values.slice(seenAt)
+  }
+  return { drafts, expected: stillExpected }
 }
 
 // Sent with every autosave so the guesses count as part of a complete card.
@@ -174,7 +203,7 @@ function GamesForm({
   const saveTimerRef = useRef<number | null>(null)
   const pendingSaveRef = useRef<PendingSave | null>(null)
   const savingRef = useRef(false)
-  const serverDraftsRef = useRef(initialDrafts(games, picks))
+  const expectedDraftsRef = useRef(expectServerDrafts(initialDrafts(games, picks)))
   const flushSaveRef = useRef(() => {})
   const [openChooserId, setOpenChooserId] = useState<string | null>(null)
 
@@ -192,10 +221,10 @@ function GamesForm({
   useEffect(() => {
     if (!isDraftSaved) return
     const server = initialDrafts(games, picks)
-    const merged = mergeDrafts(draftsRef.current, serverDraftsRef.current, server)
-    serverDraftsRef.current = server
-    draftsRef.current = merged
-    setDrafts(merged)
+    const merged = mergeDrafts(draftsRef.current, expectedDraftsRef.current, server)
+    expectedDraftsRef.current = merged.expected
+    draftsRef.current = merged.drafts
+    setDrafts(merged.drafts)
   }, [games, picks, isDraftSaved])
 
   // Leaving the page inside the debounce window still saves the last pick.
@@ -288,6 +317,7 @@ function GamesForm({
         voidedGameIds,
         ...mnfGuessPayload(guessesRef.current),
       })
+      expectedDraftsRef.current = expectSavedDrafts(expectedDraftsRef.current, submissions)
       if (pendingSave.version === draftVersionRef.current) {
         await queryClient.invalidateQueries({ queryKey: ['picks', 'card', 'current'] })
         if (pendingSave.version === draftVersionRef.current) {
@@ -299,8 +329,9 @@ function GamesForm({
     } catch (error) {
       if (pendingSave.version === draftVersionRef.current) {
         setSaved(false)
+        // A gateway error page carries no message, and an empty one would hide Retry.
         setSubmitError(
-          error instanceof ApiError ? error.message : "Could not save this week's picks.",
+          (error instanceof ApiError && error.message) || "Could not save this week's picks.",
         )
       }
     } finally {

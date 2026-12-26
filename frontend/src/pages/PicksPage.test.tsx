@@ -77,10 +77,9 @@ const games: NflGame[] = [
   },
 ]
 
-function renderPage() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
+function renderPage(
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   return render(
     <QueryClientProvider client={queryClient}>
       <PicksPage />
@@ -239,6 +238,111 @@ describe('PicksPage', () => {
         expect.anything(),
       ),
     )
+  })
+
+  // Stores saves the way the backend does: voided games come back flagged, not removed.
+  function mockStoredPicks(initial: { gameId: string; team: string; confidence: number }[]) {
+    let stored: NflPick[] = initial.map((pick) => ({
+      ...pick,
+      id: `pick-${pick.gameId}`,
+      submittedAt: '2026-08-24T12:00:00Z',
+    }))
+    mockedFetchCurrentPicksCard.mockImplementation(async () => ({
+      week,
+      games,
+      picks: stored,
+      submission: { submittedAt: null },
+    }))
+    mockedSavePicks.mockImplementation(async ({ picks, voidedGameIds = [] }) => {
+      stored = [
+        ...stored
+          .filter((pick) => !picks.some((saved) => saved.gameId === pick.gameId))
+          .map((pick) =>
+            voidedGameIds.includes(pick.gameId) ? { ...pick, isVoided: true } : pick,
+          ),
+        ...picks.map((pick) => ({
+          ...pick,
+          id: `pick-${pick.gameId}`,
+          submittedAt: '2026-08-24T12:00:00Z',
+        })),
+      ]
+      return []
+    })
+    return {
+      active: () =>
+        stored
+          .filter((pick) => !pick.isVoided)
+          .map(({ gameId, team, confidence }) => ({ gameId, team, confidence }))
+          .sort((a, b) => a.gameId.localeCompare(b.gameId)),
+      voidElsewhere: (gameId: string) => {
+        stored = stored.map((pick) => (pick.gameId === gameId ? { ...pick, isVoided: true } : pick))
+      },
+    }
+  }
+
+  const fullCard = [
+    { gameId: 'game-1', team: 'KC', confidence: 2 },
+    { gameId: 'game-2', team: 'CHI', confidence: 1 },
+  ]
+
+  it('keeps both games while two confidence values are swapped on a full card', async () => {
+    const user = userEvent.setup()
+    const server = mockStoredPicks(fullCard)
+    renderPage()
+
+    // The first half of the swap saves as a conflict, so the server voids both games.
+    await screen.findByRole('button', { name: 'Chiefs' })
+    await chooseConfidence(user, 'game-1', 1)
+    await screen.findByText(/Picks saved, but conflicts must be resolved/)
+    await waitFor(() => expect(mockedFetchCurrentPicksCard).toHaveBeenCalledTimes(2))
+    expect(server.active()).toEqual([])
+    expect(screen.getByRole('button', { name: 'Chiefs' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Bears' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('2 of 2 picked')).toBeInTheDocument()
+    expect(screen.queryByText('All changes saved')).not.toBeInTheDocument()
+
+    await chooseConfidence(user, 'game-2', 2)
+    await screen.findByText('All changes saved')
+    expect(screen.getByTestId('card-status')).toHaveTextContent('Card complete and saved')
+    expect(server.active()).toEqual([
+      { gameId: 'game-1', team: 'KC', confidence: 1 },
+      { gameId: 'game-2', team: 'CHI', confidence: 2 },
+    ])
+  })
+
+  it('still clears a pick that was removed somewhere else', async () => {
+    const user = userEvent.setup()
+    const server = mockStoredPicks(fullCard)
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderPage(queryClient)
+
+    // Save a swap first, so the card has its own voids behind it.
+    await screen.findByRole('button', { name: 'Chiefs' })
+    await chooseConfidence(user, 'game-1', 1)
+    await screen.findByText(/Picks saved, but conflicts must be resolved/)
+    await chooseConfidence(user, 'game-2', 2)
+    await screen.findByText('All changes saved')
+
+    server.voidElsewhere('game-1')
+    await act(() => queryClient.invalidateQueries())
+
+    await screen.findByText('1 of 2 picked')
+    expect(screen.getByRole('button', { name: 'Chiefs' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Bears' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('offers a retry when a save fails without an error message', async () => {
+    const user = userEvent.setup()
+    mockedSavePicks.mockRejectedValueOnce(new ApiError(502, 'UNKNOWN_ERROR', ''))
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Chiefs' }))
+    await chooseConfidence(user, 'game-1', 2)
+
+    expect(await screen.findByText("Could not save this week's picks.")).toBeInTheDocument()
+    expect(screen.queryByText('Saving…')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retry save' }))
+    await screen.findByText('All changes saved')
   })
 
   it('saves a pick still waiting on the debounce when the page is left', async () => {
