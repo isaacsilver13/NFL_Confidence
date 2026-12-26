@@ -23,11 +23,21 @@ for the rules.
 |---|---|---|
 | Sunday score sync | Sun, hourly 10:00-23:00 (23:00 included) | `SUNDAY_SYNC_START_HOUR`, `SUNDAY_SYNC_END_HOUR` |
 | Mon/Thu score sync | Mon and Thu, hourly 19:00-22:00 | `MONTHU_SYNC_START_HOUR`, `MONTHU_SYNC_END_HOUR` |
+| Live score sync | Any day, from a kickoff until that game is final (6 hours at most): with each hourly tick, and at most every 10 minutes while a member has the app open | `LIVE_SYNC_MINUTES` (0 turns it off) |
 | Overnight score sync | Daily 02:00 | `OVERNIGHT_SYNC_HOUR` |
 | Next-week import | Tue 09:00 (dev overrides to Mon 10:00 in `fly.dev.toml`) | `IMPORT_DAY`, `IMPORT_HOUR` |
 | Weekly picks reminder | Wed 17:00 | `REMINDER_DAY`, `REMINDER_HOUR` |
 | Weekly report (commissioner email; dev only for now) | Tue 08:00 | `REPORT_DAY`, `REPORT_HOUR` |
 | Pick lock | Every hour | |
+
+The live score sync goes by the kickoff times in `nfl_games`, so it covers Friday, Saturday and
+holiday games and games that run past midnight. It has one slot per `LIVE_SYNC_MINUTES`, and any
+other score sync in that slot, manual ones included, takes its place. Two things start it: the
+hourly tick, and the endpoints an open app polls (`/weeks/last-refreshed`, `/leaderboard/week`),
+which queue it after their response. The machine is awake for those requests anyway, so nothing is
+woken while nobody is looking. A live sync updates results, points and ranks but never marks a week
+complete: that is permanent, and the Monday Night yards for the tie-break are published overnight,
+so the overnight sync closes the week.
 
 The sections below describe each job's purpose; the cadences written in them are the
 original design, and the table above is what runs.

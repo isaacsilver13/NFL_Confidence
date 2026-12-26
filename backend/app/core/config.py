@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     monthu_sync_start_hour: int = 19
     monthu_sync_end_hour: int = 22  # inclusive
     overnight_sync_hour: int = 2
+    # While a game is being played, scores are synced at most once per this many minutes, by the
+    # tick or by a member's open app. 0 turns these extra syncs off.
+    live_sync_minutes: int = 10
     import_day: str = "tue"
     import_hour: int = 9
     reminder_day: str = "wed"

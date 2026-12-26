@@ -3,12 +3,13 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_active_league_member, get_current_user
 from app.core.responses import success
 from app.db.session import get_db
+from app.jobs import tick
 from app.models.enums import WeekStatus
 from app.models.league import League
 from app.models.league_member import LeagueMember
@@ -53,12 +54,14 @@ def get_completed_weeks(
 
 @router.get("/week")
 def get_weekly_leaderboard(
+    background: BackgroundTasks,
     week: int | None = Query(None, ge=1, le=22),
     league_member: tuple[League, LeagueMember] = Depends(get_active_league_member),
     db: Session = Depends(get_db),
 ) -> dict:
     league, member = league_member
     result = leaderboard_service.get_weekly_leaderboard(db, league=league, week_number=week)
+    tick.queue_live_sync(db, background)
     return success(result.model_dump(mode="json", by_alias=True))
 
 

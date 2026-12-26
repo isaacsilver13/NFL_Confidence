@@ -38,7 +38,7 @@ def run_schedule_import(*, season: int, week_number: int) -> int:
         return import_games(db, games)
 
 
-def run_current_week_sync() -> int:
+def run_current_week_sync(*, close_weeks: bool = True) -> int:
     """Import and recompute outcomes for every week that hasn't finished scoring yet.
 
     Syncing only the current week let a week get permanently orphaned if one
@@ -58,7 +58,9 @@ def run_current_week_sync() -> int:
         for week in weeks:
             imported_games = import_games(db, fetch_schedule(league.season, week.week_number))
             sync_monday_night_offense(db, week_id=week.id)
-            finalized_games = scoring_service.score_week(db, league=league, week_id=week.id)
+            finalized_games = scoring_service.score_week(
+                db, league=league, week_id=week.id, close_week=close_weeks
+            )
             total_imported_games += imported_games
             logger.info(
                 "NFL sync complete season=%s week=%s imported_games=%s finalized_games=%s",
@@ -68,6 +70,16 @@ def run_current_week_sync() -> int:
                 finalized_games,
             )
         return total_imported_games
+
+
+def run_live_score_sync() -> int:
+    """The same sync during games, except that it never marks a week complete.
+
+    Closing a week is permanent and stops its syncs, and the Monday Night yards that break ties
+    are only published overnight. Closing minutes after the final whistle would lose them, so
+    the overnight sync closes the week.
+    """
+    return run_current_week_sync(close_weeks=False)
 
 
 _PLACEHOLDER_TEAMS = {"", "TBD", "TBA"}
