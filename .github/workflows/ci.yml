@@ -93,6 +93,7 @@ jobs:
   deploy-dev:
     needs: [backend, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    environment: development
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -103,11 +104,12 @@ jobs:
       - name: Deploy (dev)
         run: flyctl deploy . --config fly.dev.toml --remote-only
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.FLY_DEPLOY_TOKEN }}
 
   deploy-prod:
     needs: [backend, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -118,4 +120,4 @@ jobs:
       - name: Deploy (prod)
         run: flyctl deploy . --config fly.toml --remote-only
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.FLY_DEPLOY_TOKEN }}
