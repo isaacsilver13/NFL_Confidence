@@ -12,16 +12,10 @@ Hosting Platform
 
 Fly.io
 
-Prod and dev are each a single Fly app that serves the API and the built
-frontend from one image (`docker/Dockerfile`). The checked-in configs use these
-app names:
-
-- Prod: `nfl-confidence-web` (`fly.toml`)
-- Dev: `nfl-confidence-web-dev` (`fly.dev.toml`)
-
-Fly app names are globally unique. Change the `app` value in `fly.toml` or
-`fly.dev.toml` if a name is already taken, and update `APP_URL`,
-`CORS_ORIGINS`, and the URLs below to match.
+Production runs the API and built frontend in one image on
+`nfl-confidence-web` (root `fly.toml`). Use local development and PR checks
+for testing. The legacy `fly.dev.toml` remains for reference during retirement.
+Do not target the old hosted app or substitute production for a test database.
 
 ---
 
@@ -137,6 +131,10 @@ the nginx one proxied local `/api` calls to the production API host.
 
 ## Fly.io first deployment
 
+The legacy provisioning notes below refer to an older split architecture.
+Do not use them for routine releases or to recreate hosted development.
+For the current app, see [Continuous Deployment](#continuous-deployment).
+
 Run these commands from the repository root in PowerShell. Install and
 authenticate `flyctl` first, then confirm that the selected organization is the
 one that should own the apps.
@@ -240,32 +238,11 @@ address) and `SMTP_PASSWORD` (the app password) as secrets. When `SMTP_PASSWORD`
 is set, all mail goes through `smtp.gmail.com:587` and Resend is not used. Resend
 cannot send from a `gmail.com` address.
 
-### Deploy in order
+### Deploy the combined app
 
-Deploy the API first. Its release command runs Alembic before the new machine
-receives traffic:
-
-```powershell
-fly deploy .\backend --config .\backend\fly.toml
-fly status --app nfl-confidence-api
-fly logs --app nfl-confidence-api
-Invoke-RestMethod https://nfl-confidence-api.fly.dev/api/v1/health
-Invoke-RestMethod https://nfl-confidence-api.fly.dev/api/v1/health/ready
-```
-
-The readiness response must report `database: healthy` and `schema: valid`.
-The schema check is read-only and compares the physical database objects with
-the registered ORM models; it does not repair drift. A schema mismatch returns
-`503` with error code `SCHEMA_DRIFT`, and the machine must not receive traffic
-until the appropriate Alembic migration has been applied.
-
-For the selected $0 pilot, it should report `scheduler: disabled`; it should report
-`scheduler: running` only when automated jobs are intentionally enabled on a
-single API machine. A 503 means the machine must not receive traffic; inspect
-`fly logs` before proceeding. The deployment release command is safe to rerun
-because Alembic tracks the applied revision.
-
-Then deploy (the single image contains the API and the built frontend):
+Use the release workflow below for regular deployments. For a separately
+approved manual release, use only the root configuration. The release command
+runs Alembic before the new machine receives traffic.
 
 ```powershell
 fly deploy . --config .\fly.toml
@@ -277,22 +254,24 @@ The build uses `/api/v1` as the API path on the same origin. If the Fly app
 name changes, update `fly.toml`, deploy again, and set `APP_URL`,
 `CORS_ORIGINS`, and `GOOGLE_OAUTH_REDIRECT_URL` to the final URL.
 
+Check `/api/v1/health/ready` for database and schema health and the external
+scheduler. Investigate any 503 before continuing.
+
 ## Deployment smoke test
 
-Run this against the deployed URLs with a real browser. Use a temporary test
-week or perform the checks before inviting the pool:
+Use read-only health checks in production. For the write tests below, use an
+isolated local instance with synthetic data and a mail sink. Use the local
+origin for all requests. Do not write test picks or send test reminders in
+production.
 
-1. Open `https://nfl-confidence-web.fly.dev/` and sign in with Google. Confirm
+1. Open the local frontend and sign in with Google. Confirm
 	the browser returns to the frontend and a refresh preserves the session. In
 	a private/incognito window, confirm the post-redirect request is to
-	`https://nfl-confidence-web.fly.dev/api/v1/auth/refresh`, the refresh cookie is
+	`/api/v1/auth/refresh`, the refresh cookie is
 	`HttpOnly` and scoped to `/api/v1/auth`, and logout remains effective after reload.
 2. As commissioner, create the private league and send an invite. Accept it
 	with a second Google account and verify both members appear.
-3. Import the first week from the backend container or a local operator shell:
-	`fly ssh console --app nfl-confidence-api -C "python -m app.jobs.nfl_schedule --season 2026 --week 1"`.
-	If the image does not contain the module path expected by your shell, run the
-	equivalent schedule-import command from the backend source inside the VM.
+3. Seed the local test database with a synthetic schedule.
 4. Submit one complete set of picks. Confirm `GET /api/v1/weeks/current`
 	exposes the earliest kickoff in `locksAt`.
 5. After that kickoff, confirm the UI is read-only and a direct `POST
@@ -303,12 +282,7 @@ week or perform the checks before inviting the pool:
 7. Create an incomplete member and a complete member before Wednesday's
 	reminder time. Run the reminder callable once, confirm only the incomplete
 	member receives mail, then run it again and confirm no duplicate delivery.
-8. Review `fly logs --app nfl-confidence-api` for schedule import, score sync,
-	lock, reminder, and failure messages. Restart the machine and verify the
-	data and readiness probe survive.
-
-Keep the manual import and sync commands available during the first live week;
-they are the recovery path for an ESPN outage or missed scheduler window.
+8. Review local logs for unexpected failures.
 
 ## Google OAuth troubleshooting
 
@@ -317,8 +291,8 @@ API logs while reproducing the login. Do not paste or replay the callback URL:
 its `code` and `state` query values are sensitive and single-use.
 
 ```powershell
-fly logs --app nfl-confidence-api
-fly secrets list --app nfl-confidence-api
+fly logs --app nfl-confidence-web
+fly secrets list --app nfl-confidence-web
 ```
 
 The secrets list should contain `DATABASE_URL`, `GOOGLE_CLIENT_ID`,
@@ -339,13 +313,11 @@ for database connectivity or migration errors.
 
 ## Scheduled jobs
 
-Fly stops the machine when it is idle, so nothing inside the app can run a cron.
-[cron-job.org](https://cron-job.org) (free) hits the app hourly with two jobs:
-
-| Job | Schedule | Request |
-|---|---|---|
-| `wake` | :03 every hour | `GET https://<app>.fly.dev/api/v1/health` (absorbs the Fly cold start) |
-| `tick` | :05 every hour | `POST https://<app>.fly.dev/api/v1/internal/tick` with header `Authorization: Bearer <TICK_TOKEN>` |
+Fly can stop the idle machine, so scheduling runs outside the app.
+[cron-job.org](https://cron-job.org) runs the production `tick` job at :05
+each hour. It calls `POST /api/v1/internal/tick` on the production host using
+the configured tick credential. The optional :03 health probe is disabled.
+Keep a single automatic tick schedule.
 
 Enable failure notifications on the `tick` job. The app decides, in
 `SCHEDULER_TIMEZONE` (default `America/Chicago`), which jobs are due and runs them.
@@ -360,19 +332,17 @@ most once per `LIVE_SYNC_MINUTES` (default 10). This needs no change at cron-job
 `tick` schedule there would also sync every 10 minutes with no app open, at the price of keeping the
 machine and Neon awake for it.
 
-Setup, per app:
-
-```powershell
-fly secrets set TICK_TOKEN=<long random string> --app <app>
-```
+Production requires a matching `TICK_TOKEN` on the app and the external job.
 
 Optional watchdog, production app only: with `HEALTHCHECKS_PING_KEY` (a healthchecks.io project
 ping key) set, every tick pings the `nfl-tick` check (`/fail` if any job failed), and
 healthchecks.io emails when a tick fails or stops arriving.
 
 Without `TICK_TOKEN` the endpoint answers `503`; with a wrong one, `401`. The GitHub
-workflow `.github/workflows/scheduled-tick.yml` (`workflow_dispatch` only) ticks an
-environment by hand using the `TICK_TOKEN_*` / `APP_BASE_URL_*` repository secrets.
+workflow `.github/workflows/scheduled-tick.yml` is for manual production recovery
+only. Select `main` and type `prod` for the environment input. It uses
+`TICK_TOKEN_PROD` and `APP_BASE_URL_PROD`. Check the hourly job first to avoid
+a duplicate tick. Do not use recovery as a test.
 
 Windows and days are settings, not code (`SUNDAY_SYNC_START_HOUR`/`_END_HOUR`
 inclusive, `MONTHU_SYNC_START_HOUR`/`_END_HOUR`, `OVERNIGHT_SYNC_HOUR`, `IMPORT_DAY`,
@@ -405,38 +375,22 @@ Every Pull Request
 - Run backend tests
 - Run frontend tests
 - Build frontend
-- Build backend
-- Build Docker images
 
 ---
 
 # Continuous Deployment
 
-Merge into main
+After both test jobs pass, only a push to `main` can deploy. The deploy job
+uses the `production` GitHub environment (allow only the `main` branch).
+Set its `FLY_DEPLOY_TOKEN` to an app-scoped deploy grant for
+`nfl-confidence-web`. The deploy step passes it to Fly as
+`FLY_API_TOKEN`.
+There is no fallback to the shared repository credential.
 
-↓
-
-GitHub Actions
-
-↓
-
-Build Images
-
-↓
-
-Deploy to Fly.io
-
-↓
-
-Run Database Migrations
-
-↓
-
-Health Check
-
-↓
-
-Deployment Complete
+Changing the workflow on `main` does not update older branches. Until the old
+`develop` workflow is replaced, avoid pushes and merges there. Do not rerun
+legacy deployment jobs. Verify production and audit remaining clients
+before retiring the shared credential.
 
 ---
 
