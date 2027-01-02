@@ -1,5 +1,7 @@
 # Frontend-Tester Instructions — NFL Confidence (updated 2026-09-13)
 
+> **Historical hosted-dev checklist.** Use [local development](../deployment.md#local-development) with synthetic data and the [testing strategy](../testing-strategy.md) instead. Do not run the hosted commands below or substitute production.
+
 Hand this document to the `frontend-tester` agent as its checklist. Dev and
 prod are running the same code as of this update (`develop` was fast-forwarded
 to `main`'s tip on 2026-09-13). Test against **dev** unless a check

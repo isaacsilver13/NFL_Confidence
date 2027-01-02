@@ -44,7 +44,7 @@ For a focused change, run the narrowest relevant backend test, frontend test, ty
 - Alembic migrations (`backend/alembic/`) are the database source of truth — never edit an applied migration to change schema history.
 - Scheduled jobs are driven by external `POST /api/v1/internal/tick` requests through `app/jobs/tick.py`. There is no in-process scheduler in the application lifespan. The GitHub tick workflow is manual-only; cron-job.org is the chosen automatic trigger. Inspect the tick dispatch and job implementations when changing locking or schedule behavior.
 - Auth lives in `app/auth`; `app/integrations` holds external API clients; `app/db` holds session/engine setup separate from `app/models`.
-- Each environment serves the API and built SPA from one Fly application. Root `fly.dev.toml` targets `nfl-confidence-web-dev`; root `fly.toml` targets `nfl-confidence-web`. CI deploys `develop` to dev and `main` to prod after backend/frontend checks pass. Subdirectory Fly configurations are legacy; use root deployment instructions.
+- The root `fly.toml` serves the API and built SPA on `nfl-confidence-web`. Only a push to `main` deploys after backend and frontend pass. Use local development with synthetic data. The legacy `develop` branch can still deploy until separately updated.
 - Consult `docs/technical-architecture.md`, `docs/testing-strategy.md`, `docs/deployment.md`, and `docs/release-readiness.md` for detailed requirements rather than duplicating them here.
 
 ## Safety boundaries
